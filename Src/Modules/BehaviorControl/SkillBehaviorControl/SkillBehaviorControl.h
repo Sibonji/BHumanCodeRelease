@@ -217,6 +217,8 @@ private:
   bool isSlowingDownLookActive = false;
 
 protected:
+  bool k1BallKickDemo = false; /**< SimRobot console request to search for and play the ball. */
+
   /** Executes the skill request. */
   void executeRequest();
 

@@ -2,6 +2,8 @@
 
 A test runner for automated testing, designed to run tests on a given scene using a specified command. This tool supports parallel execution with multiple workers (processes) and tracks the results of the tests.
 
+For the Booster K1 parallel walking policy, see the [Linux build, tests and RobotFast runbook (in Russian)](K1ParallelWalk.md). It includes a single headless run that does not require the Python runner.
+
 ## Requirements
 
 - Python 3.x

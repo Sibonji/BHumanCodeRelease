@@ -50,12 +50,19 @@ void JointRequest::draw()
 JointRequest::JointRequest()
 {
   angles.fill(off);
+  kp.fill(-1.f);
+  kd.fill(-1.f);
 }
 
 void JointRequest::mirror(const JointRequest& other)
 {
   JointAngles::mirror(other);
   stiffnessData.mirror(other.stiffnessData);
+  FOREACH_ENUM(Joints::Joint, joint)
+  {
+    kp[joint] = other.kp[Joints::mirror(joint)];
+    kd[joint] = other.kd[Joints::mirror(joint)];
+  }
 }
 
 Angle JointRequest::mirror(Joints::Joint joint) const
@@ -67,7 +74,7 @@ bool JointRequest::isValid(bool allowUseDefault) const
 {
   bool isValid = true;
   for(unsigned i = 0; i < Joints::numOfJoints; i++)
-    if(!std::isfinite(angles[i]))
+    if(!std::isfinite(angles[i]) || !std::isfinite(kp[i]) || !std::isfinite(kd[i]))
     {
       OUTPUT_ERROR("Joint " << TypeRegistry::getEnumName(Joints::Joint(i)) << " is invalid");
       isValid = false;

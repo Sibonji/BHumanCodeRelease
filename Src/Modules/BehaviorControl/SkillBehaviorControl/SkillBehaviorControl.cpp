@@ -21,6 +21,12 @@ SkillBehaviorControl::SkillBehaviorControl() :
 
 void SkillBehaviorControl::update(ActivationGraph&)
 {
+  // Publish the switch even before gc playing, when HandlePlayingOptions is not executed yet.
+  k1BallKickDemo = false;
+  if(SystemCall::getMode() == SystemCall::simulatedRobot && Global::getSettings().robotType == Settings::k1)
+    DEBUG_RESPONSE("behavior:k1BallKick")
+      k1BallKickDemo = true;
+
   DECLARE_DEBUG_RESPONSE("option:ManualCameraCalibration:finishNow");
   DECLARE_DEBUG_RESPONSE("option:ManualCameraCalibration:prepareRecording");
   DECLARE_DEBUG_DRAWING("option:ClearBall:bonus", "drawingOnField");

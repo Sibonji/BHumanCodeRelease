@@ -12,6 +12,7 @@
 #include <onnxruntime_cxx_api.h>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include "../../../Src/Libs/Platform/File.h"
 
 #include "Model.h"
@@ -322,6 +323,19 @@ namespace NeuralNetworkONNX
      *         if something went wrong.
      */
     bool valid() const {return session;}
+
+    /** A copy of a custom model metadata value, or nullopt if the key is absent. */
+    std::optional<std::string> getMetadata(const std::string& key) const
+    {
+      Ort::AllocatorWithDefaultOptions metadataAllocator;
+      auto metadata = session.GetModelMetadata();
+#if ORT_API_VERSION < 13
+      Ort::AllocatedStringPtr value(metadata.LookupCustomMetadataMap(key.c_str(), metadataAllocator));
+#else
+      auto value = metadata.LookupCustomMetadataMapAllocated(key.c_str(), metadataAllocator);
+#endif
+      return value.get() ? std::optional<std::string>(value.get()) : std::nullopt;
+    }
 
     /**
      * Returns the number of inputs.

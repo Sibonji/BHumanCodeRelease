@@ -12,7 +12,11 @@ void MotionUtilities::copy(const JointRequest& source, JointRequest& target,
   for(int i = startJoint; i < endJoint; ++i)
   {
     if(source.angles[i] != JointAngles::ignore)
+    {
       target.angles[i] = source.angles[i];
+      target.kp[i] = source.kp[i];
+      target.kd[i] = source.kd[i];
+    }
     target.stiffnessData.stiffnesses[i] = target.angles[i] != JointAngles::off ? (source.angles[i] != JointAngles::ignore ? source.stiffnessData.stiffnesses[i] : target.stiffnessData.stiffnesses[i]) : 0;
     if(target.stiffnessData.stiffnesses[i] == StiffnessData::useDefault)
       target.stiffnessData.stiffnesses[i] = 100;
@@ -72,6 +76,22 @@ void MotionUtilities::interpolate(const JointRequest& from, const JointRequest& 
     ASSERT(f != JointAngles::off && f != JointAngles::ignore);
 
     target.angles[i] += -fromRatio * t + fromRatio * f;
+    // Never interpolate the "use MotorParameters" sentinel as a numeric gain.
+    if(interpolateStiffness && from.angles[i] != JointAngles::ignore && to.angles[i] != JointAngles::ignore &&
+       from.hasGainOverride(i) && to.hasGainOverride(i))
+    {
+      target.kp[i] = to.kp[i] + fromRatio * (from.kp[i] - to.kp[i]);
+      target.kd[i] = to.kd[i] + fromRatio * (from.kd[i] - to.kd[i]);
+    }
+    else
+    {
+      const JointRequest& source = fromRatio == 1.f && interpolateStiffness ? from : to;
+      if(source.angles[i] != JointAngles::ignore)
+      {
+        target.kp[i] = source.kp[i];
+        target.kd[i] = source.kd[i];
+      }
+    }
     if(interpolateStiffness)
       target.stiffnessData.stiffnesses[i] += int(-fromRatio * float(tStiffness) + fromRatio * float(fStiffness));
     else
@@ -97,6 +117,8 @@ bool MotionUtilities::interpolate(JointRequest& joints, const float alpha, const
     else
     {
       joints.angles[j] = lastAngles.angles[j] * (1.f - alpha) + theStandLegRequest.angles[j] * alpha;
+      joints.kp[j] = theStandLegRequest.kp[j];
+      joints.kd[j] = theStandLegRequest.kd[j];
       diff += std::abs(joints.angles[j] - theStandLegRequest.angles[j]);
     }
     joints.stiffnessData.stiffnesses[j] = 100;
@@ -128,6 +150,12 @@ void MotionUtilities::interpolate(const JointAngles& from, const JointRequest& t
       f = theJointAngles.angles[i];
 
     target.angles[i] = ratio * (t - f) + f;
+
+    if(to.angles[i] != JointAngles::ignore)
+    {
+      target.kp[i] = to.kp[i];
+      target.kd[i] = to.kd[i];
+    }
 
     target.stiffnessData.stiffnesses[i] = to.stiffnessData.stiffnesses[i];
     target.isTorqueControl = to.isTorqueControl;

@@ -1,0 +1,4 @@
+# Stand in the initial game state and give the next playing phase back to the strategy.
+robot robot5
+gc initial
+for Cognition dr behavior:k1BallKick off

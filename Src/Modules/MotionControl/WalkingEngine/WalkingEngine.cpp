@@ -12,6 +12,7 @@
 #include "Tools/Modeling/BallPhysics.h"
 #include "Tools/Motion/KickLengthConverter.h"
 #include <filesystem>
+#include <stdexcept>
 
 MAKE_MODULE(WalkingEngine);
 
@@ -46,10 +47,12 @@ WalkingEngine::WalkingEngine():
   offset.angles[Joints::rKneePitch] = 0.4f;
   offset.angles[Joints::rAnklePitch] = -0.25f;
 
-  resetHistoryData();
-
-  const DummyPhase dummy(MotionPhase::playDead);
-  WalkPhase phase(*this, Pose2f(), dummy);
+  if(!parallelWalkEnabled)
+  {
+    resetHistoryData();
+    const DummyPhase dummy(MotionPhase::playDead);
+    WalkPhase phase(*this, Pose2f(), dummy);
+  }
 
   const auto& fastSpeed = configuredParameters.fastWalkSpeed;
   const float maxBackwardAtMaxSide = std::min(fastSpeed.maxSpeed.translation.x(), std::min(fastSpeed.maxSpeedBackwards, configuredParameters.maxForwardAtMaxSide));
@@ -148,6 +151,16 @@ void WalkingEngine::compile()
   ASSERT(walkPolicy.output(0).rank() == 1);
   ASSERT(walkPolicy.output(0).dims(0) == walkNeuronalNetworkParameters.numOutput);
 
+  if(parallelWalkEnabled)
+  {
+    if(!(walkNeuronalNetworkParameters.emaHistoryWeight >= 0.f && walkNeuronalNetworkParameters.emaHistoryWeight < 1.f) || useWaist)
+      throw std::runtime_error("Invalid K1 parallel walk configuration");
+    parallelWalk.configure(walkPolicy);
+  }
+  else if(walkPolicy.numOfInputs() != 1 || walkPolicy.numOfOutputs() != 1 ||
+          walkPolicy.input(0).size() != (useWaist ? 365u : 344u) || walkPolicy.output(0).size() != (useWaist ? 14u : 13u))
+    throw std::runtime_error("Incompatible legacy walking policy");
+
   // Unified ball nn
   kickPolicy.compile(Model(modelPath + ballNetworkParameters.kickModel));
   ASSERT(kickPolicy.valid());
@@ -158,7 +171,7 @@ void WalkingEngine::compile()
 
   ASSERT(kickPolicy.numOfOutputs() == 1);
   ASSERT(kickPolicy.output(0).rank() == 1);
-  ASSERT(kickPolicy.output(0).dims(0) == walkNeuronalNetworkParameters.numOutput);
+  ASSERT(kickPolicy.output(0).dims(0) == (useWaist ? 14u : 13u)); // leg joints + optional waist + frequency
 
   // Old ball nn
   oldKickPolicy.compile(Model(modelPath + oldBallNetworkParameters.kickModel));
@@ -170,7 +183,7 @@ void WalkingEngine::compile()
 
   ASSERT(oldKickPolicy.numOfOutputs() == 1);
   ASSERT(oldKickPolicy.output(0).rank() == 1);
-  ASSERT(oldKickPolicy.output(0).dims(0) == walkNeuronalNetworkParameters.numOutput);
+  ASSERT(oldKickPolicy.output(0).dims(0) == (useWaist ? 14u : 13u));
 }
 
 void WalkingEngine::update(WalkStepData& walkStepData)
@@ -245,12 +258,25 @@ void WalkingEngine::update(WalkGenerator& walkGenerator)
     return std::make_unique<WalkPhase>(*this, step, lastPhase);
   };
 
+  if(parallelWalkEnabled)
+    walkGenerator.createPhaseAtVelocity = [this](const Pose2f& velocity, const MotionPhase& lastPhase)
+    {
+      const auto& limits = configuredParameters.fastWalkSpeed;
+      Pose2f command = velocity;
+      Rangea(-limits.maxSpeed.rotation, limits.maxSpeed.rotation).clamp(command.rotation);
+      Rangef(-limits.maxSpeedBackwards, limits.maxSpeed.translation.x()).clamp(command.translation.x());
+      Rangef(-limits.maxSpeed.translation.y(), limits.maxSpeed.translation.y()).clamp(command.translation.y());
+      return std::make_unique<WalkPhase>(*this, command, lastPhase);
+    };
+
   walkGenerator.isNextLeftPhase = [this](const MotionPhase& lastPhase, const Pose2f& stepTarget)
   {
     switch(lastPhase.type)
     {
       case MotionPhase::walk:
       {
+        if(parallelWalkEnabled)
+          return theSoleHeightDifference.difference > 0.f;
         const auto& lastWalkPhase = static_cast<const WalkPhase&>(lastPhase);
         return lastWalkPhase.tBase < 0.44f || lastWalkPhase.tBase > 0.94f;
       }
@@ -403,6 +429,11 @@ void WalkingEngine::update(WalkGenerator& walkGenerator)
 
     backRight.y() = -3000.f;
     frontLeft.y() = 3000.f;
+    if(parallelWalkEnabled)
+    {
+      frontLeft.y() = std::max(0.f, lastStep.translation.y() + (lastStep.translation.y() < 0.f ? maxStepSizeChangeToZero.y() : maxStepSizeChange.y()));
+      backRight.y() = std::min(0.f, lastStep.translation.y() - (lastStep.translation.y() > 0.f ? maxStepSizeChangeToZero.y() : maxStepSizeChange.y()));
+    }
 
     // Get max walk speed
     Vector2f useSpeed = useMaxPossibleStepSize ? configuredParameters.maxPossibleSpeed.maxSpeed.translation : configuredParameters.fastWalkSpeed.maxSpeed.translation;
@@ -634,6 +665,7 @@ WalkPhase::WalkPhase(WalkingEngine& engine, Pose2f useStepTarget, const MotionPh
   const WalkPhase* walkPhase = dynamic_cast<const WalkPhase*>(&lastPhase);
   if((lastPhase.type == MotionPhase::walk || lastPhase.type == MotionPhase::stand) && walkPhase)
   {
+    freshEntry = false;
     const auto& lastWalkPhase = *walkPhase;
     tBase = lastWalkPhase.tBase;
     lastTarget = lastWalkPhase.lastTarget;
@@ -659,7 +691,8 @@ WalkPhase::WalkPhase(WalkingEngine& engine, Pose2f useStepTarget, const MotionPh
   }
   else
   {
-    engine.resetHistoryData();
+    if(!engine.parallelWalkEnabled)
+      engine.resetHistoryData();
     lastWalking = engine.theFrameInfo.time > 2000 ? engine.theFrameInfo.time - 2000 : 0;
     armStartInterpolationTimestamp = engine.theFrameInfo.time;
     startTarget = engine.theJointRequest;
@@ -681,7 +714,7 @@ WalkPhase::WalkPhase(WalkingEngine& engine, Pose2f useStepTarget, const MotionPh
     slowWalkStart = engine.theFrameInfo.time;
 
   // Standing is only allowed after a short time to prevent badly falling due to leftover momentum
-  if(step == Pose2f() && engine.theFrameInfo.getTimeSince(slowWalkStart) < engine.walkNeuronalNetworkParameters.timeLowWalkSpeedForStand && slowWalkStart != 0)
+  if(!engine.parallelWalkEnabled && step == Pose2f() && engine.theFrameInfo.getTimeSince(slowWalkStart) < engine.walkNeuronalNetworkParameters.timeLowWalkSpeedForStand && slowWalkStart != 0)
     step = Pose2f(0.001f, 0.f);
 
   if(step == Pose2f())
@@ -691,11 +724,15 @@ WalkPhase::WalkPhase(WalkingEngine& engine, Pose2f useStepTarget, const MotionPh
   }
 
   // Set walk values
-  engine.theWalkStepData.updateWalkValues(step, 0.2f, isLeftPhase);
   lastModelRequest = engine.theFrameInfo.time;
-  getNextTargetRequest(nextTarget);
-
-  isLeftPhase = type == MotionPhase::stand || tBase < 0.5f;
+  if(engine.parallelWalkEnabled)
+    isLeftPhase = engine.theWalkGenerator.isNextLeftPhase(lastPhase, step);
+  else
+  {
+    getNextTargetRequest(nextTarget);
+    isLeftPhase = type == MotionPhase::stand || tBase < 0.5f;
+  }
+  engine.theWalkStepData.updateWalkValues(step, 0.2f, isLeftPhase);
 
   tWalk = 0.f;
   if(type == MotionPhase::walk)
@@ -704,8 +741,12 @@ WalkPhase::WalkPhase(WalkingEngine& engine, Pose2f useStepTarget, const MotionPh
 
 void WalkPhase::getNextTargetRequest(JointAngles& target)
 {
-  engine.updateHistoryData(lastTarget);
-  ASSERT(engine.historyBuffer.full());
+  const bool parallel = engine.parallelWalkEnabled;
+  if(!parallel)
+  {
+    engine.updateHistoryData(lastTarget);
+    ASSERT(engine.historyBuffer.full());
+  }
   const Angle odometryRotation = engine.theOdometryDataPreview.rotation - engine.theMotionRequest.odometryData.rotation;
   //Pose2f odometry = (engine.theOdometryDataPreview.inverse() * engine.theMotionRequest.odometryData);
   //Vector2f ball = odometry * engine.theMotionRequest.ballEstimate.position;
@@ -736,7 +777,7 @@ void WalkPhase::getNextTargetRequest(JointAngles& target)
     oldBall = ball;
 
   // joint sequence
-  const std::vector<Joints::Joint> jointList = getBoosterLegJointSequence();
+  const auto& jointList = getBoosterLegJointSequence();
 
   JointAngles clippedJointAngles = engine.theJointAngles;
   FOREACH_ENUM(Joints::Joint, joint)
@@ -747,8 +788,22 @@ void WalkPhase::getNextTargetRequest(JointAngles& target)
      ((engine.theMotionRequest.motion != MotionRequest::dribble && engine.theMotionRequest.motion != MotionRequest::walkToBallAndKick) ||
       type == MotionPhase::stand || engine.theFrameInfo.getTimeSince(engine.theMotionRequest.ballTimeWhenLastSeen) > 1000 || engine.theMotionRequest.ballEstimate.position.norm() > engine.ballDistancePolicySwitch + (lastBallNetBallDistance < engine.ballDistancePolicySwitch ? engine.ballHysteresisPolicySwitch : -engine.ballHysteresisPolicySwitch)))
   {
-    wasKicking = false;
     lastBallNetBallDistance = engine.theMotionRequest.ballEstimate.position.norm() + engine.ballHysteresisPolicySwitch;
+    if(parallel)
+    {
+      auto& policy = engine.parallelWalk;
+      const auto feedback = policy.measure(engine.theJointAngles, K1WalkPolicy::Space::parallelWalk);
+      if(freshEntry || wasKicking)
+        policy.beginTransition(feedback.q, K1WalkPolicy::Space::parallelWalk, freshEntry, engine.walkNeuronalNetworkParameters.transitionBlendTicks);
+      const Vector3f gravity = engine.theInertialData.orientation3D.inverse() * Vector3f(0.f, 0.f, -1.f);
+      const Vector3f command = type == MotionPhase::walk ? Vector3f(step.translation.x() * .001f, step.translation.y() * .001f, step.rotation) : Vector3f::Zero();
+      STOPWATCH("module:WalkingEngine:apply")
+        policy.infer(engine.walkPolicy, feedback, engine.theInertialData.gyro.cast<float>(), gravity, command);
+      wasKicking = false;
+      oldBall = ball;
+      return;
+    }
+    wasKicking = false;
     float* input = engine.walkPolicy.input(0).data();
 
     for(std::size_t i = engine.historyBuffer.capacity() - 1; i < engine.historyBuffer.capacity(); i--)
@@ -831,6 +886,17 @@ void WalkPhase::getNextTargetRequest(JointAngles& target)
   }
   else
   {
+    if(parallel && (freshEntry || !wasKicking))
+    {
+      auto& policy = engine.parallelWalk;
+      const auto space = K1WalkPolicy::Space::serialKick;
+      policy.beginTransition(policy.measure(engine.theJointAngles, space).q, space, freshEntry, engine.walkNeuronalNetworkParameters.transitionBlendTicks);
+      for(const auto j : jointList)
+        lastTarget.angles[j] = policy.transitionStart()[K1WalkPolicy::motor(j)];
+      rawFrequency = engine.frequencyParametersKick.base;
+      tBase = engine.motionCycleTime + (engine.theSoleHeightDifference.difference > 0.f ? .5f : 0.f);
+      oldBall = ball;
+    }
     wasKicking = true;
     Angle directionOffset = 0_deg;
 
@@ -943,6 +1009,21 @@ void WalkPhase::getNextTargetRequest(JointAngles& target)
     // Is the correct code. But at RoboCup and Beijing the "wrong" version below was used.
     rawFrequency = engine.frequencyParametersKick.clipRange.limit(*output++);
     frequency = engine.frequencyParametersKick.clipRange.limit(rawFrequency) + engine.frequencyParametersKick.base;
+    if(parallel)
+    {
+      // The serial kick network controls only the legs. Its reference upper-body pose
+      // is blended in the same space as the hips/knees; explicit arm requests still win.
+      K1WalkPolicy::Motors serial{};
+      for(const auto j : jointList)
+        serial[K1WalkPolicy::motor(j)] = engine.theJointLimits.limits[j].limit(target.angles[j]);
+      serial[Joints::lShoulderPitch] = serial[Joints::rShoulderPitch] = engine.armParameters.armShoulderPitch;
+      serial[Joints::lShoulderRoll] = engine.armParameters.armShoulderRoll;
+      serial[Joints::rShoulderRoll] = -engine.armParameters.armShoulderRoll;
+      serial[Joints::lElbowPitch] = serial[Joints::rElbowPitch] = engine.armParameters.armElbowYaw;
+      serial[Joints::lElbowYaw] = -30_deg;
+      serial[Joints::rElbowYaw] = 30_deg;
+      engine.parallelWalk.setKickTarget(serial);
+    }
   }
   oldBall = ball;
 }
@@ -952,7 +1033,8 @@ void WalkPhase::update()
   if(lastModelRequest > engine.theFrameInfo.time)
     lastModelRequest = engine.theFrameInfo.time;
   tWalk += engine.motionCycleTime;
-  tBase = std::fmod(tBase + engine.motionCycleTime * frequency * (type == MotionPhase::walk ? 1.f : 0.f), 1.f);
+  if(!engine.parallelWalkEnabled || wasKicking)
+    tBase = std::fmod(tBase + engine.motionCycleTime * frequency * (type == MotionPhase::walk ? 1.f : 0.f), 1.f);
 }
 
 bool WalkPhase::isDone(const MotionRequest& motionRequest) const
@@ -963,11 +1045,34 @@ bool WalkPhase::isDone(const MotionRequest& motionRequest) const
 
 void WalkPhase::calcJoints(const MotionRequest&, JointRequest& jointRequest, Pose2f& odometryOffset, MotionInfo& motionInfo)
 {
+  if(engine.parallelWalkEnabled)
+  {
+    // MotionEngine can construct and discard candidate phases. Only the phase actually
+    // sent to the actuators may advance the 50 Hz action history and transition ticks.
+    if(firstPolicyFrame)
+    {
+      getNextTargetRequest(nextTarget);
+      firstPolicyFrame = false;
+    }
+    engine.parallelWalk.writeRequest(engine.theJointAngles, engine.theJointLimits, wasKicking, engine.walkNeuronalNetworkParameters.emaHistoryWeight, jointRequest);
+    lastTarget.angles = jointRequest.angles; // serial, applied leg targets for the next kick observation
+  }
+  else
+    calcLegacyJoints(jointRequest);
+
+  motionInfo.isMotionStable = true;
+  motionInfo.isWalkPhaseInWalkKick = false;
+  motionInfo.speed = type == MotionPhase::walk ? step : Pose2f();
+  odometryOffset = engine.theFrameInfo.getTimeSince(lastWalking) >= 2000 ? Pose2f() : engine.theOdometryDataPreview.odometryChange;
+}
+
+void WalkPhase::calcLegacyJoints(JointRequest& jointRequest)
+{
   calcArmJoints(jointRequest);
 
   jointRequest.angles[Joints::waistYaw] = 0_deg;
 
-  const std::vector<Joints::Joint> jointList = getBoosterLegJointSequence();
+  const auto& jointList = getBoosterLegJointSequence();
   const float armInterpolation = Rangef::ZeroOneRange().limit(engine.theFrameInfo.getTimeSince(armStartInterpolationTimestamp) / engine.armParameters.armInterpolationTime);
   FOREACH_ENUM(Joints::Joint, j)
   {
@@ -989,15 +1094,6 @@ void WalkPhase::calcJoints(const MotionRequest&, JointRequest& jointRequest, Pos
     jointRequest.stiffnessData.stiffnesses[Joints::lAnklePitch] = static_cast<int>(engine.standAnkleStiffness.min * ratio + (1.f - ratio) * engine.standAnkleStiffness.max);
     jointRequest.stiffnessData.stiffnesses[Joints::rAnklePitch] = static_cast<int>(engine.standAnkleStiffness.min * ratio + (1.f - ratio) * engine.standAnkleStiffness.max);
   }
-
-  motionInfo.isMotionStable = true;
-  motionInfo.isWalkPhaseInWalkKick = false;
-  motionInfo.speed = type == MotionPhase::walk ? Pose2f(step.rotation, step.translation.x(), step.translation.y()) : Pose2f();
-
-  if(engine.theFrameInfo.getTimeSince(lastWalking) >= 2000)
-    odometryOffset = Pose2f(0_deg, 0.f, 0.f);
-  else
-    odometryOffset = engine.theOdometryDataPreview.odometryChange;
 }
 
 void WalkPhase::calcArmJoints(JointRequest& jointRequest)
@@ -1061,9 +1157,9 @@ std::unique_ptr<MotionPhase> WalkPhase::createNextPhase(const MotionPhase& defau
   return std::unique_ptr<MotionPhase>();
 }
 
-std::vector<Joints::Joint> WalkPhase::getBoosterLegJointSequence()
+const std::vector<Joints::Joint>& WalkPhase::getBoosterLegJointSequence() const
 {
-  if(engine.walkNeuronalNetworkParameters.useWaist)
+  if(engine.useWaist)
     return engine.boosterWaistJoints;
   return engine.boosterJoints;
 }

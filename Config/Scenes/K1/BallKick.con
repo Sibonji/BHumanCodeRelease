@@ -1,0 +1,8 @@
+# Run from the console in K1/Robot or K1/RobotFast: call K1/BallKick
+robot robot5
+# Release snapshots from manual walk tests; Cognition supplies fresh ball data every frame.
+for Cognition set representation:MotionRequest unchanged
+for Cognition set representation:HeadMotionRequest unchanged
+for Cognition mr HeadMotionRequest SkillBehaviorControl
+for Cognition dr behavior:k1BallKick on
+gc playing

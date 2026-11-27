@@ -6,8 +6,10 @@
 
 #pragma once
 
+#include "K1WalkPolicy.h"
 #include "Framework/Module.h"
 #include "Framework/Settings.h"
+#include "MathBase/RingBuffer.h"
 #include "Representations/Configuration/BallSpecification.h"
 #include "Representations/Configuration/JointLimits.h"
 #include "Representations/Configuration/KickInfo.h"
@@ -110,6 +112,9 @@ STREAMABLE(BallNetworkParameters,
 STREAMABLE(WalkNeuronalNetworkParameters,
 {,
   (std::string) modelName, /** Neural Network name. Must be .onnx or .hdf5. */
+  (bool)(false) useParallelOnnxWalk,
+  (float)(0.8f) emaHistoryWeight, /**< Previous target weight per 2 ms motor frame. */
+  (unsigned)(3) transitionBlendTicks, /**< Number of 20 ms targets to blend on policy entry. */
   (float) velocityFactor, /**< Factor for the joint velocities. */
   (Rangef) actionClipRange, /**< Clip action output. */
   (bool) useWaist, /**< Is the waist also part of the action output. */
@@ -172,8 +177,12 @@ public:
   void resetHistoryData();
   void updateHistoryData(const JointAngles& lastAction, const bool init = false);
   const float motionCycleTime = Global::getSettings().motionCycleTime;
+  // Tensor layout is fixed when compile() loads the network, including when debug parameters change.
+  const bool parallelWalkEnabled = walkNeuronalNetworkParameters.useParallelOnnxWalk;
+  const bool useWaist = walkNeuronalNetworkParameters.useWaist;
   JointAngles lastMeasurement;
   CompiledNN walkPolicy; /**< The compiled neural network for walking. */
+  K1WalkPolicy parallelWalk;
   CompiledNN kickPolicy; /**< The compiled neural network for kicking. */
   CompiledNN oldKickPolicy; /**< The compiled neural network for kicking. */
   JointAngles offset;
@@ -244,9 +253,10 @@ private:
   std::unique_ptr<MotionPhase> createNextPhase(const MotionPhase& defaultNextPhase) const override;
   void update() override;
   void calcArmJoints(JointRequest& jointRequest);
+  void calcLegacyJoints(JointRequest& jointRequest);
 
   void getNextTargetRequest(JointAngles& target);
-  std::vector<Joints::Joint> getBoosterLegJointSequence();
+  const std::vector<Joints::Joint>& getBoosterLegJointSequence() const;
 
   WalkingEngine& engine; /**< A reference to the running motion engine. */
   unsigned lastModelRequest = 0;
@@ -267,6 +277,8 @@ private:
 
   bool shouldStop = false;
   bool wasKicking = false;
+  bool firstPolicyFrame = true;
+  bool freshEntry = true; /**< Previous phase was outside the walk/stand controller. */
 
   friend class WalkingEngine;
 

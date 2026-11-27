@@ -297,7 +297,9 @@ void SimulatedRobot3D::getAndSetJointData(const JointRequest& jointRequest, Join
         reinterpret_cast<SimRobotCore3::ActuatorPort*>(jointActuators[i])->setValue(targetAngle + jointCalibration.offsets[i]);
       const auto& param = motorParameters.controlParameters[jointRequest.jointStiffnessMapping][i];
       const float stiffness = Rangef::ZeroOneRange().limit(jointRequest.stiffnessData.stiffnesses[i] / 100.f);
-      dynamic_cast<SimRobotCore3::ActuatorPort*>(jointActuators[i])->setMotorParameters(stiffness * param.p, stiffness * param.d, param.maxTorque);
+      const bool overrideGains = stiffness > 0.f && jointRequest.hasGainOverride(i);
+      dynamic_cast<SimRobotCore3::ActuatorPort*>(jointActuators[i])->setMotorParameters(stiffness * (overrideGains ? jointRequest.kp[i] : param.p),
+                                                                                      stiffness * (overrideGains ? jointRequest.kd[i] : param.d), param.maxTorque);
     }
   }
   jointSensorData.temperatures.fill(0);
@@ -320,7 +322,9 @@ void SimulatedRobot3D::setJointRequest(const JointRequest& jointRequest, const M
       dynamic_cast<SimRobotCore3::ActuatorPort*>(jointActuators[i])->setPuppetState(isPuppet);
       const auto& param = motorParameters.controlParameters[jointRequest.jointStiffnessMapping][i];
       const float stiffness = isPuppet ? 1.f : Rangef::ZeroOneRange().limit(jointRequest.stiffnessData.stiffnesses[i] / 100.f);
-      dynamic_cast<SimRobotCore3::ActuatorPort*>(jointActuators[i])->setMotorParameters(stiffness * param.p, stiffness * param.d, param.maxTorque);
+      const bool overrideGains = stiffness > 0.f && jointRequest.hasGainOverride(i);
+      dynamic_cast<SimRobotCore3::ActuatorPort*>(jointActuators[i])->setMotorParameters(stiffness * (overrideGains ? jointRequest.kp[i] : param.p),
+                                                                                      stiffness * (overrideGains ? jointRequest.kd[i] : param.d), param.maxTorque);
     }
   }
 }
