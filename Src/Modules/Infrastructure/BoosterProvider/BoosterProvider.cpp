@@ -397,8 +397,10 @@ void BoosterProvider::finishFrame2()
     {
       motorCmd.q(theJointRequest.angles[index] + theJointCalibration.offsets[index]);
       const float stiffness = Rangef::ZeroOneRange().limit(theJointRequest.stiffnessData.stiffnesses[index] * 0.01f);
-      motorCmd.kp(theMotorParameters.controlParameters[theJointRequest.jointStiffnessMapping][index].p * stiffness);
-      motorCmd.kd(theMotorParameters.controlParameters[theJointRequest.jointStiffnessMapping][index].d * stiffness);
+      const auto& param = theMotorParameters.controlParameters[theJointRequest.jointStiffnessMapping][index];
+      const bool overrideGains = theJointRequest.hasGainOverride(index);
+      motorCmd.kp((overrideGains ? theJointRequest.kp[index] : param.p) * stiffness);
+      motorCmd.kd((overrideGains ? theJointRequest.kd[index] : param.d) * stiffness);
       motorCmd.tau(0.f);
       if(index == Joints::headPitch)
       {
