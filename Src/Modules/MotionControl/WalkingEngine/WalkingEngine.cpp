@@ -70,6 +70,8 @@ WalkingEngine::WalkingEngine():
   translationPolygonKeeperIntercept = translationPolygon;
   for(const unsigned vertex : {0u, 3u, 4u, 7u})
     translationPolygonKeeperIntercept[vertex].y() = std::copysign(maxKeeperInterceptSideSpeed, translationPolygon[vertex].y());
+  for(const unsigned vertex : {1u, 2u, 5u, 6u})
+    translationPolygonKeeperIntercept[vertex].y() = std::copysign(std::min(std::abs(translationPolygon[vertex].y()), maxKeeperInterceptSideSpeed), translationPolygon[vertex].y());
 
   const auto& maxSpeedMP = configuredParameters.maxPossibleSpeed;
   const float maxBackwardAtMaxSideMP = std::min(maxSpeedMP.maxSpeed.translation.x(), std::min(maxSpeedMP.maxSpeedBackwards, configuredParameters.maxForwardAtMaxSide));

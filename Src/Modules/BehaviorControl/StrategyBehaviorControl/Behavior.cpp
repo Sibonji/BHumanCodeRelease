@@ -463,12 +463,27 @@ SkillRequest Behavior::update(Strategy::Type strategy, Agent& self, std::vector<
   return request;
 }
 
+bool Behavior::isOwnGoalKickActive() const
+{
+  if(!theGameState.isGoalKick() || !theGameState.isForOwnTeam())
+    return false;
+  const int timeSinceStateStarted = std::max(0, theFrameInfo.getTimeSince(theGameState.timeWhenStateStarted));
+  if(!theTeamBallModel.isValid && !theFieldBall.ballWasSeen(timeSinceStateStarted))
+    return true;
+  const Vector2f& ball = theFieldBall.recentBallPositionOnField();
+  // Release the keeper once the kicked ball leaves the own penalty area even if the GC state lags.
+  return ball.x() <= theFieldDimensions.xPosOwnPenaltyArea &&
+         std::abs(ball.y()) <= theFieldDimensions.yPosLeftPenaltyArea;
+}
+
 bool Behavior::keepGoalkeeperInGoalArea(const Agent& agent, const std::vector<const Agent*>& otherAgents) const
 {
   // With GameController, do not wait for the first team message or count penalized players.
   const bool hasTeammates = theGameState.gameControllerActive ? theGameState.ownTeam.numOfActivePlayers() > 1 : !otherAgents.empty();
-  // The keeper must still be able to take the prescribed position on the goal line at a penalty.
-  return agent.isGoalkeeper && hasTeammates && !(theGameState.isPenaltyKick() && theGameState.isForOpponentTeam());
+  const bool isOpponentPenaltyKick = theGameState.isPenaltyKick() && theGameState.isForOpponentTeam();
+  // The keeper must still be able to take the prescribed position on the goal line at a penalty
+  // and leave the goal area to take own goal kicks.
+  return agent.isGoalkeeper && hasTeammates && !isOpponentPenaltyKick && !isOwnGoalKickActive();
 }
 
 SkillRequest Behavior::limitGoalkeeperMovement(const Agent& agent, SkillRequest request) const
@@ -488,13 +503,14 @@ SkillRequest Behavior::limitGoalkeeperMovement(const Agent& agent, SkillRequest 
   const float clearReach = theBehaviorParameters.goalkeeperClearMaxOutsideDistance;
   // Leave room for the last walking step to finish before reaching the clearance limit.
   constexpr float clearanceStepMargin = 100.f;
+  const float maxKeeperClearOutside = std::max(0.f, clearReach - clearanceStepMargin);
   const bool canClear = canPlayBall && !theGameState.isKickOff() && !theGameState.isPenaltyKick() &&
                         agent.isUpright && theFieldBall.ballWasSeen(250) &&
                         theFieldBall.velocityRelative.squaredNorm() <= sqr(theBehaviorParameters.goalkeeperClearMaxBallSpeed) &&
                         ball.x() >= goalAreaX.min && ballEnd.x() >= goalAreaX.min &&
                         theFieldDimensions.distanceToOwnGoalArea(ball) <= clearReach &&
                         theFieldDimensions.distanceToOwnGoalArea(ballEnd) <= clearReach &&
-                        position.x() >= goalAreaX.min && theFieldDimensions.distanceToOwnGoalArea(position) <= clearReach - clearanceStepMargin;
+                        position.x() >= goalAreaX.min && theFieldDimensions.distanceToOwnGoalArea(position) <= maxKeeperClearOutside;
   if(canClear)
     request = SkillRequest::Builder::clear();
   else if(canPlayBall && theFieldBall.ballWasSeen() && ball.x() > guardX && ballEnd.x() <= guardX)
@@ -511,9 +527,19 @@ SkillRequest Behavior::limitGoalkeeperMovement(const Agent& agent, SkillRequest 
     }
   }
 
+  if(request.skill == SkillRequest::observe)
+  {
+    const Vector2f clampedPos(targetX.limit(position.x()), targetY.limit(position.y()));
+    request = SkillRequest::Builder::walkTo(Pose2f((request.target.translation - clampedPos).angle(), clampedPos));
+  }
+
   if(!canClear && theGameState.isPlaying() && request.skill != SkillRequest::walk &&
           (!goalAreaX.isInside(position.x()) || !goalAreaY.isInside(position.y())))
-    request = SkillRequest::Builder::walkTo(Pose2f(0.f, targetX.limit(position.x()), targetY.limit(position.y())));
+  {
+    const Vector2f clampedPos(targetX.limit(position.x()), targetY.limit(position.y()));
+    const Angle faceAngle = theFieldBall.ballWasSeen() ? Angle((ball - clampedPos).angle()) : 0_deg;
+    request = SkillRequest::Builder::walkTo(Pose2f(faceAngle, clampedPos));
+  }
 
   if(request.skill == SkillRequest::walk)
   {
@@ -532,6 +558,7 @@ void Behavior::assignPositions(Tactic::Type tactic, SetPlay::Type setPlay, std::
   auto positions = tactics[tactic].positions;
   std::array<bool, Tactic::Position::numOfTypes> relativeToTeamBallMap{ false };
   std::array<bool, Tactic::Position::numOfTypes> intendedStrikerMap{ false };
+  const Vector2f teamBallPosition = theTeamBallModel.isValid ? theTeamBallModel.position : theFieldBall.recentBallPositionOnField();
 
   // Integrate positions from set plays.
   if(setPlay != SetPlay::none)
@@ -546,12 +573,12 @@ void Behavior::assignPositions(Tactic::Type tactic, SetPlay::Type setPlay, std::
           position.translation = positionOverride.translation;
           if(positionOverride.relativeToTeamBall)
           {
-            position.translation += theTeamBallModel.position;
+            position.translation += teamBallPosition;
             relativeToTeamBallMap[position.type] = true;
           }
           if(positionOverride.intendedStriker)
           {
-            position.translation = theTeamBallModel.position;
+            position.translation = teamBallPosition;
             intendedStrikerMap[position.type] = true;
           }
           break;
@@ -678,11 +705,11 @@ void Behavior::assignPositions(Tactic::Type tactic, SetPlay::Type setPlay, std::
       Vector2f target = Vector2f(p->translation.x(), mirror ? -p->translation.y() : p->translation.y());
       if(relativeToTeamBallMap[p->type])
       {
-        target += theTeamBallModel.position;
+        target += teamBallPosition;
       }
       if(intendedStrikerMap[p->type])
       {
-        target = theTeamBallModel.position;
+        target = teamBallPosition;
       }
       for(Eigen::MatrixXf::Index agentIndex = 0; agentIndex < costMatrix.rows(); ++agentIndex)
       {
@@ -781,11 +808,11 @@ void Behavior::assignPositions(Tactic::Type tactic, SetPlay::Type setPlay, std::
                                             : position.translation;
       if(relativeToTeamBallMap[position.type])
       {
-        remainingAgents[i]->baseTranslation += theTeamBallModel.position;
+        remainingAgents[i]->baseTranslation += teamBallPosition;
       }
       if(intendedStrikerMap[position.type])
       {
-        remainingAgents[i]->baseTranslation = theTeamBallModel.position;
+        remainingAgents[i]->baseTranslation = teamBallPosition;
       }
 
       const std::size_t indexInSubset = std::find(acceptedSubset.begin(), acceptedSubset.end(), static_cast<Tactic::Position::Type>(positionIndex)) - acceptedSubset.begin();
@@ -1002,6 +1029,9 @@ const Agent* Behavior::determineActiveAgent(Agent& self, SetPlay::Type& setPlay,
   // this method knowingly prefers the agent on which the software is running.
 
   const bool isOpponentFreeKick = theGameState.isFreeKick() && theGameState.isForOpponentTeam();
+  const bool isOwnGoalKick = isOwnGoalKickActive();
+  const bool hasActiveGoalkeeper = self.isGoalkeeper ||
+                                   std::any_of(otherAgents.begin(), otherAgents.end(), [](const Agent* agent) {return agent->isGoalkeeper; });
 
   std::array<bool, Tactic::Position::numOfTypes> intendedStrikerMap{ false };
   bool wasIntendedStrikerDefined = false;
@@ -1084,7 +1114,7 @@ const Agent* Behavior::determineActiveAgent(Agent& self, SetPlay::Type& setPlay,
     if(!agent.isUpright)
       ttrb += std::max(ttrbGetUpDuration / 10.f, ttrbGetUpDuration - static_cast<float>(theFrameInfo.getTimeSince(agent.timeWhenLastUpright)));
 
-    if(Tactic::Position::isGoalkeeper(agent.position) && !ballInGoalkeeperArea(agent.pose * agent.ballPosition, wasActive))
+    if(!isOwnGoalKick && Tactic::Position::isGoalkeeper(agent.position) && !ballInGoalkeeperArea(agent.pose * agent.ballPosition, wasActive))
       ttrb *= 2;
 
     return ttrb;
@@ -1099,27 +1129,29 @@ const Agent* Behavior::determineActiveAgent(Agent& self, SetPlay::Type& setPlay,
     if(keepGoalkeeperInGoalArea(agent, otherAgents))
       return false;
 
+    // On an own goal kick, an active goalkeeper is obligated to kick the ball; otherwise teammates compete normally.
+    if(isOwnGoalKick && hasActiveGoalkeeper && !agent.isGoalkeeper)
+      return false;
+
     // This checks for the ball age when the message was sent.
     const bool ballWasSeen = agent.timestamp <= agent.timeWhenBallLastSeen + theBehaviorParameters.ballSeenThreshold;
     // Agents who believe in a different ball don't compete.
-    if(agent.disagreeOnBall && !Tactic::Position::isGoalkeeper(self.position))
+    if(agent.disagreeOnBall && !Tactic::Position::isGoalkeeper(self.position) && !(isOwnGoalKick && agent.isGoalkeeper))
       return false;
 
     if(wasIntendedStrikerDefined && !intendedStrikerMap[self.position] && !ballWasSeen)
       return false;
-    // For the goalkeeper to go to the ball, the ball must be in a specific area.
+    // For the goalkeeper to go to the ball, the ball must be in a specific area (except on own goal kicks).
     if((agent.position == Tactic::Position::goalkeeper && !wasActive) || (Tactic::Position::isGoalkeeper(agent.position) && theGameState.isFreeKick()))
     {
-      if(!otherAgents.empty()
-         && ((theGameState.isGoalKick() && agent.acceptedSetPlay == OwnFreeKick::toSetPlay(OwnFreeKick::ownKickInOwnHalf))
-             || (theGameState.isFreeKick() && !theGameState.isGoalKick())))
+      if(!otherAgents.empty() && theGameState.isFreeKick() && !theGameState.isGoalKick())
         return false;
       if(theGameState.isForOpponentTeam())
         return false;
       if(!ballWasSeen && ((ballNeeded && !wasActive) || !theTeamBallModel.isValid))
         return false;
     }
-    if(!wasActive)
+    if(!wasActive && !(isOwnGoalKick && agent.isGoalkeeper))
     {
       if(!agent.isUpright)
         return false;

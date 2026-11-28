@@ -167,6 +167,18 @@ Vector3f SimulatedRobot::getPosition3D(const SimRobot::Object* obj)
   return Vector3f(position[0], position[1], RoboCupCtrl::controller->is2D ? 0.f : position[2]) * 1000.f;
 }
 
+Vector2f SimulatedRobot::getVelocity2f() const
+{
+  if(RoboCupCtrl::controller->is2D)
+  {
+    Vector2f velocity;
+    static_cast<const SimRobotCore2D::Body*>(robot)->getVelocity(velocity.data());
+    return velocity * 1000.f;
+  }
+  const float* velocity = static_cast<const SimRobotCore3::Body*>(robot)->getVelocity();
+  return Vector2f(velocity[0], velocity[1]) * 1000.f;
+}
+
 void SimulatedRobot::applyBallFriction(float friction)
 {
   if(!RoboCupCtrl::controller->is2D || !ball)

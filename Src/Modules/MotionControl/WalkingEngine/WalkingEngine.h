@@ -167,6 +167,7 @@ MODULE(WalkingEngine,
     (Rangef) shiftBallInterpolationRange,
     (float) shiftBallPositionValue,
     (bool) forceFastKick,
+    (float)(2000.f) maxKeeperInterceptSideSpeed, /**< K1 lateral speed limit in mm/s for a goalkeeper interception. */
   }),
 });
 
@@ -221,7 +222,6 @@ private:
 
   std::vector<Vector2f> translationPolygon; /**< The polygon that defines the max allowed translation for the step size. */
   std::vector<Vector2f> translationPolygonMaxPossible; /**< The polygon that defines the max allowed translation for the actual max limits for the step size. */
-  static constexpr float maxKeeperInterceptSideSpeed = 2000.f; /**< K1 lateral speed limit in mm/s for a goalkeeper interception. */
   std::vector<Vector2f> translationPolygonKeeperIntercept; /**< The K1 polygon for lateral goalkeeper interceptions. */
 
   const std::string modelPath = std::string(File::getBHDir()) + "/Config/NeuralNets/Walk/";

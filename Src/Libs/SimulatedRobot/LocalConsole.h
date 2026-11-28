@@ -80,6 +80,9 @@ public:
    */
   void update() override;
 
+  /** Returns the simulated robot interface, or nullptr when replaying a log without a puppet. */
+  const SimulatedRobot* getSimulatedRobot() const { return simulatedRobot.get(); }
+
 private:
   /**
    * The function connects the robot to the returned receiver.

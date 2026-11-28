@@ -20,6 +20,8 @@
 
 #include <QApplication>
 #include <cstdio>
+#include <cstdlib>
+#include <iomanip>
 
 #ifdef MACOS
 #define TOLERANCE (3.f * simStepLength)
@@ -212,11 +214,15 @@ bool RoboCupCtrl::compile()
     gameController.automatic = bit(GameController::trueGameState);
   }
 
+  initSpeedTelemetry();
+
   return true;
 }
 
 RoboCupCtrl::~RoboCupCtrl()
 {
+  if(speedTelemetryFile.is_open())
+    speedTelemetryFile.close();
   qDeleteAll(views);
   SimulatedRobot::setBall(nullptr);
   Time::deinitialize();
@@ -364,7 +370,104 @@ void RoboCupCtrl::update()
   if(drillKeeper)
     updateKeeperDrill();
 
+  if(speedTelemetryFile.is_open())
+    updateSpeedTelemetry();
+
   Time::addSimulatedTime(static_cast<int>(simStepLength + 0.5f));
+}
+
+void RoboCupCtrl::initSpeedTelemetry()
+{
+  if(speedTelemetryFile.is_open())
+    speedTelemetryFile.close();
+  lastTelemetrySamples.clear();
+  hasSpeedTelemetryStart = false;
+  nextSpeedTelemetryOffsetMs = 0;
+  speedTelemetryIntervalMs = 20;
+
+  std::string logPath;
+  if(const char* envPath = std::getenv("BH_SPEED_LOG_PATH"); envPath && *envPath)
+    logPath = envPath;
+  else if(application->resolveObject("RoboCup.speedTelemetry", is2D ? static_cast<int>(SimRobotCore2D::compound) : static_cast<int>(SimRobotCore3::compound)))
+    logPath = "speed_telemetry.csv";
+  else
+    return;
+
+  if(const char* envInterval = std::getenv("BH_SPEED_SAMPLE_MS"); envInterval && *envInterval)
+  {
+    const long parsed = std::strtol(envInterval, nullptr, 10);
+    if(parsed >= 1)
+      speedTelemetryIntervalMs = static_cast<unsigned>(parsed);
+  }
+
+  speedTelemetryFile.open(logPath, std::ios::out | std::ios::trunc);
+  if(!speedTelemetryFile.is_open())
+  {
+    std::fprintf(stderr, "Failed to open BH_SPEED_LOG_PATH: %s\n", logPath.c_str());
+    return;
+  }
+
+  speedTelemetryFile << "time_ms,robot,team,number,x_mm,y_mm,z_mm,rot_rad,"
+                        "vx_phys_mm_s,vy_phys_mm_s,speed_phys_mm_s,"
+                        "vx_fd_mm_s,vy_fd_mm_s,speed_fd_mm_s,upright\n";
+  speedTelemetryFile << std::fixed << std::setprecision(2);
+  speedTelemetryFile.flush();
+}
+
+void RoboCupCtrl::updateSpeedTelemetry()
+{
+  const unsigned nowMs = Time::getCurrentSystemTime();
+  if(!hasSpeedTelemetryStart)
+  {
+    speedTelemetryStartMs = nowMs;
+    hasSpeedTelemetryStart = true;
+  }
+
+  const unsigned elapsedMs = nowMs - speedTelemetryStartMs;
+  if(elapsedMs < nextSpeedTelemetryOffsetMs)
+    return;
+
+  while(nextSpeedTelemetryOffsetMs <= elapsedMs)
+    nextSpeedTelemetryOffsetMs += speedTelemetryIntervalMs;
+
+  for(const ControllerRobot* robot : robots)
+  {
+    const LocalConsole* local = robot->getLocalConsole();
+    const SimulatedRobot* simRobot = local ? local->getSimulatedRobot() : nullptr;
+    if(!simRobot || !simRobot->getRobot())
+      continue;
+
+    Pose2f pose;
+    const bool upright = simRobot->getPose2f(pose);
+    const Vector3f pos3D = simRobot->getPosition3D();
+    const Vector2f velPhys = simRobot->getVelocity2f();
+
+    Vector2f velFd = Vector2f::Zero();
+    const auto prev = lastTelemetrySamples.find(robot);
+    if(prev != lastTelemetrySamples.end() && nowMs > prev->second.timeMs)
+    {
+      const float dtSec = static_cast<float>(nowMs - prev->second.timeMs) * 0.001f;
+      velFd = (pose.translation - prev->second.pose.translation) / dtSec;
+    }
+    lastTelemetrySamples[robot] = {pose, nowMs};
+
+    speedTelemetryFile << elapsedMs << ','
+                       << robot->getName() << ','
+                       << (simRobot->isFirstTeam() ? 1 : 2) << ','
+                       << simRobot->getPlayerNumber() << ','
+                       << pose.translation.x() << ','
+                       << pose.translation.y() << ','
+                       << pos3D.z() << ','
+                       << std::setprecision(5) << pose.rotation << ',' << std::setprecision(2)
+                       << velPhys.x() << ','
+                       << velPhys.y() << ','
+                       << velPhys.norm() << ','
+                       << velFd.x() << ','
+                       << velFd.y() << ','
+                       << velFd.norm() << ','
+                       << (upright ? 1 : 0) << '\n';
+  }
+  speedTelemetryFile.flush();
 }
 
 void RoboCupCtrl::updateKeeperDrill()

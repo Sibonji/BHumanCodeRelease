@@ -228,6 +228,28 @@ public:
    */
   static int getNumber(const SimRobot::Object* obj);
 
+  /** Returns the underlying SimRobot object of this robot. */
+  const SimRobot::Object* getRobot() const { return robot; }
+
+  /** Returns whether this robot belongs to the first team. */
+  bool isFirstTeam() const { return firstTeam; }
+
+  /** Returns the 1-based jersey number of this robot within its team. */
+  int getPlayerNumber() const { return firstTeam ? robotNumber : robotNumber - robotsPerTeam; }
+
+  /**
+   * Determines the two-dimensional pose of this robot in world coordinates.
+   * @param pose The determined two-dimensional pose.
+   * @return Whether the robot is upright.
+   */
+  bool getPose2f(Pose2f& pose) const { return getPose2f(robot, pose); }
+
+  /** Determines the three-dimensional position of this robot in world coordinates (mm). */
+  Vector3f getPosition3D() const { return getPosition3D(robot); }
+
+  /** Determines the two-dimensional linear velocity of this robot in world coordinates (mm/s). */
+  Vector2f getVelocity2f() const;
+
   static constexpr int robotsPerTeam = 20; /**< Actually the offset of the second team's robot object numbers in the simulation scene. */
 
 protected:

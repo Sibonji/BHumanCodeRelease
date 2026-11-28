@@ -90,6 +90,9 @@ private:
    */
   SkillRequest execute(const Agent& agent, const Agents& otherAgents);
 
+  /** Whether an own goal kick still needs to be taken from the own penalty/goal area. */
+  bool isOwnGoalKickActive() const;
+
   /** Whether the goalkeeper should defend the goal area while teammates play the ball. */
   bool keepGoalkeeperInGoalArea(const Agent& agent, const std::vector<const Agent*>& otherAgents) const;
 

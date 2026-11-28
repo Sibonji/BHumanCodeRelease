@@ -19,10 +19,22 @@ option((SkillBehaviorControl) GoToBallWaitAndKick,
 {
   const auto calculateWaitingPose = [&]() -> Pose2f
   {
-    const Angle angleBallToGoal = (Vector2f(theFieldDimensions.xPosOpponentGoalLine, 0.f) - theFieldBall.recentBallPositionOnField()).angle();
+    Vector2f kickTarget(theFieldDimensions.xPosOpponentGoalLine, 0.f);
+    if(theSkillRequest.passTarget > 0)
+    {
+      for(const auto& teammate : theGlobalTeammatesModel.teammates)
+      {
+        if(teammate.playerNumber == theSkillRequest.passTarget)
+        {
+          kickTarget = teammate.pose.translation;
+          break;
+        }
+      }
+    }
+    const Angle angleBallToTarget = (kickTarget - theFieldBall.recentBallPositionOnField()).angle();
     // Use parameters from the kick info to find the preferred waiting position behind the ball.
-    const Vector2f kickBallOffset = defaultOffset.rotated(angleBallToGoal);
-    return Pose2f(angleBallToGoal - theRobotPose.rotation, theRobotPose.inverse() * (theFieldBall.recentBallPositionOnField() - kickBallOffset));
+    const Vector2f kickBallOffset = defaultOffset.rotated(angleBallToTarget);
+    return Pose2f(angleBallToTarget - theRobotPose.rotation, theRobotPose.inverse() * (theFieldBall.recentBallPositionOnField() - kickBallOffset));
   };
 
   initial_state(notAtBall)
@@ -31,10 +43,12 @@ option((SkillBehaviorControl) GoToBallWaitAndKick,
     {
       const Pose2f targetPose = calculateWaitingPose();
       if(targetPose.translation.squaredNorm() < sqr(kickDistanceThreshold) &&
-         std::abs(targetPose.rotation) < kickAngleThreshold &&
-         theSkillRequest.passTarget == -1)
+         std::abs(targetPose.rotation) < kickAngleThreshold)
       {
-        goto kick;
+        if(theSkillRequest.passTarget == -1)
+          goto kick;
+        else
+          goto wait;
       }
       if(action_done)
         goto wait;
@@ -43,8 +57,8 @@ option((SkillBehaviorControl) GoToBallWaitAndKick,
     {
       LookAtBall();
       const Pose2f targetPose = calculateWaitingPose();
-      WalkToPoint({.target = calculateWaitingPose(),
-                   .reduceWalkSpeedType = targetPose.translation.squaredNorm() > sqr(distanceForNormalWalk) ? ReduceWalkSpeedType::noChange : ReduceWalkSpeedType::slow,
+      WalkToPoint({.target = targetPose,
+                   .reduceWalkSpeedType = targetPose.translation.squaredNorm() > sqr(distanceForNormalWalk) ? ReduceWalkSpeedType::noChange : ReduceWalkSpeedType::normal,
                    .rough = targetPose.translation.squaredNorm() <= sqr(ignoreObstaclesThreshold),
                    .disableObstacleAvoidance = targetPose.translation.squaredNorm() <= sqr(ignoreDynamicObstaclesThreshold),
                    .disableAvoidFieldBorder = true,

@@ -187,6 +187,7 @@ void SkillBehaviorControl::executeRequest()
       {
         const Pose2f targetPose = theRobotPose.inverse() * theSkillRequest.target;
         const bool keeperIntercept = theSkillRequest.keeperIntercept;
+        const bool keepTargetRotation = keeperIntercept || theSkillRequest.keepInOwnGoalArea;
         const ReduceWalkSpeedType::ReduceWalkSpeedType reduceWalkSpeedType = keeperIntercept ? ReduceWalkSpeedType::noChange :
                                                                            theGameState.isGoalkeeper() ? ReduceWalkSpeedType::distanceBased :
                                                                            ReduceWalkSpeedType::normal;
@@ -196,7 +197,7 @@ void SkillBehaviorControl::executeRequest()
           WalkToPointObstacle({.target = targetPose,
                                .reduceWalkSpeedType = reduceWalkSpeedType,
                                .disableObstacleAvoidance = theGameState.isGoalkeeper() && (!theGameState.isGoalKick() || !theGameState.isForOwnTeam()),
-                               .disableAligning = keeperIntercept,
+                               .disableAligning = keepTargetRotation,
                                .disableStanding = keeperIntercept,
                                .targetOfInterest = theFieldBall.recentBallPositionRelative()}); // TODO: set the right parameters
           theMotionRequest.fastKeeperIntercept = keeperIntercept && theMotionRequest.motion == MotionRequest::walkToPose &&
@@ -213,7 +214,8 @@ void SkillBehaviorControl::executeRequest()
         {
           WalkToPointObstacle({.target = targetPose,
                                .reduceWalkSpeedType = reduceWalkSpeedType,
-                               .disableObstacleAvoidance = theGameState.isGoalkeeper()}); // TODO: set the right parameters
+                               .disableObstacleAvoidance = theGameState.isGoalkeeper(),
+                               .disableAligning = keepTargetRotation}); // TODO: set the right parameters
           LookActive();
         }
         break;

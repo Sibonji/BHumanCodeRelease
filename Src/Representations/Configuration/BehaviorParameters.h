@@ -20,7 +20,7 @@ STREAMABLE(BehaviorParameters,
 
   (float) ballCatchMaxWalkDistance,
   (float) genuflectRadius, /**< The range that is covered with the penalty keeper genuflect. */
-  (float)(500.f) goalkeeperClearMaxOutsideDistance, /**< Maximum distance outside the goal area while clearing, in mm. */
+  (float)(0.f) goalkeeperClearMaxOutsideDistance, /**< Maximum distance outside the goal area while clearing, in mm. */
   (float)(250.f) goalkeeperClearMaxBallSpeed, /**< Fastest ball the team goalkeeper will approach for a clearance, in mm/s. */
   (float) illegalAreasSmallDistance, /**< To enter illegal state use this smaller value. */
   (float) illegalAreasLargeDistance, /**< To leave illegal state use this higher value. */

@@ -39,6 +39,8 @@ public:
 
   RobotConsole* getRobotConsole() const { return robotConsole; }
 
+  const LocalConsole* getLocalConsole() const { return robotConsole; }
+
 private:
   LocalConsole* robotConsole;
 };

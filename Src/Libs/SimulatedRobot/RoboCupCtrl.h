@@ -11,13 +11,16 @@
 #include "SimulatedRobot.h"
 #include "TestGameController.h"
 #include "Framework/Settings.h"
+#include "Math/Pose2f.h"
 #include <SimRobotCore3.h>
 #include <SimRobotCore2D.h>
 
 #include <QIcon>
 #include <QList>
 #include <QString>
+#include <fstream>
 #include <list>
+#include <unordered_map>
 
 class ControllerRobot;
 class PaintMethods3DOpenGL;
@@ -72,6 +75,20 @@ private:
   bool drillFall = false;
   float drillMaxOutside = 0.f;
   float drillPeakSideSpeed = 0.f;
+
+  struct SpeedTelemetrySample
+  {
+    Pose2f pose;
+    unsigned timeMs = 0;
+  };
+  void initSpeedTelemetry();
+  void updateSpeedTelemetry();
+  std::ofstream speedTelemetryFile;
+  unsigned speedTelemetryIntervalMs = 20;
+  unsigned speedTelemetryStartMs = 0;
+  unsigned nextSpeedTelemetryOffsetMs = 0;
+  bool hasSpeedTelemetryStart = false;
+  std::unordered_map<const ControllerRobot*, SpeedTelemetrySample> lastTelemetrySamples;
 
 public:
   RoboCupCtrl(SimRobot::Application& application);
