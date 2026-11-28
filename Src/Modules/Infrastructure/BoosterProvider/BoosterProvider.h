@@ -97,6 +97,7 @@ class BoosterProvider : public BoosterProviderBase, public Thread
   Semaphore frameDataSignal; /**< A signal used for synchronizing lowStateHandler() and waitForFrameData2(). */
 
 #ifdef TARGET_ROBOT
+  const bool isK1; /**< Captured on the Motion thread; SDK callbacks have no thread-local Settings. */
   booster::robot::ChannelPublisher<booster_interface::msg::LowCmd> lowCmdPublisher; /**< Publisher for low level joint commands. */
   booster::robot::ChannelSubscriber<booster_interface::msg::ButtonEventMsg> buttonEventSubscriber; /**< Subscriber for button events. */
   booster::robot::ChannelSubscriber<booster_interface::msg::LowState> lowStateSubscriber; /**< Subscriber for low level joint measurements. */

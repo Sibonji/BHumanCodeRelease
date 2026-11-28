@@ -9,7 +9,7 @@
 ```bash
 # Путь для этой рабочей копии; на другой машине укажите свой.
 cd /home/arseniy/Starkit/bhuman-bulat/BHumanCodeRelease
-git branch --show-current                 # ожидается onnx_walk_integrate
+git branch --show-current                 # ветка с интеграцией Studio: onnx_bhuman_upd
 git submodule update --init --recursive
 sha256sum Config/NeuralNets/Walk/k1_parallel_velocity_model_29999.onnx
 ```
@@ -36,10 +36,14 @@ sudo apt install build-essential git curl clang llvm cmake ninja-build ccache mo
 Последняя команда запускает весь GTest-набор. Для быстрой отдельной проверки K1:
 
 ```bash
-./Build/Linux/Tests/Develop/Tests --gtest_filter='K1ParallelAnkle.*:ParallelWalk.*:JointGainOverrides.*'
+./Build/Linux/Tests/Develop/Tests --gtest_filter='K1ParallelAnkle.*:ParallelWalk.*:ParallelFeedback.*:JointGainOverrides.*'
 ```
 
-Ожидается `[  PASSED  ] 6 tests`: кинематика левой и правой лодыжек, выходы реальной сети на двух тактах, переключение ходьба ↔ удар и передача PD-коэффициентов. Эти тесты не измеряют устойчивость. Для повторной сборки после правок C++ достаточно `compile`; после правок только `.cfg` перезапустите сцену.
+Ожидается `[  PASSED  ] 7 tests`. `NativeLowStateAndThreeTicksMatchBoosterStudioDeploy` сравнивает все 22 выхода на трёх последовательных командах (вперёд, назад, стойка) с эталоном `booster_studio_deploy` и проверяет первую цель после EMA. Остальные тесты проверяют обработку невалидных данных SDK, кинематику, переключение ходьба ↔ удар и передачу PD-коэффициентов. Для повторной сборки после правок C++ достаточно `compile`; после правок только `.cfg` перезапустите сцену.
+
+**Что получает walk-сеть.** На физическом K1 в `JointSensorData.k1ParallelState` записываются 22 пары `q/dq` из `motor_state_parallel`, гироскоп и направление гравитации из RPY **того же** пакета `LowState`. В SimRobot вместо параллельных энкодеров используются последовательные шарниры и кинематика A/B. Раз в 20 мс сеть получает `[gyro, gravity, q − home, dq, previous_action, vx, vy, yawRate]`. Например, команда `walkAtAbsoluteSpeed` с `x = 200 мм/с` даёт `vx = 0.2 м/с`. При входе в ходьбу `previous_action` равен нулю; на следующем такте это сырой выход ONNX, даже если моторные цели сглаживаются при возврате из удара.
+
+Совпадение inference проверяется при одинаковом состоянии и команде. Исполнитель B-Human по-прежнему управляет взглядом отдельно, учитывает запросы рук и отправляет последовательные суставные команды; в ROS-контроллере Studio выходы передаются всем 22 параллельным моторам.
 
 ## 3. Запустить RobotFast
 

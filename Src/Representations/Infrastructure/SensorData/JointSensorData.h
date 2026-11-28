@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Representations/Infrastructure/JointAngles.h"
+#include "K1ParallelState.h"
 #include "Tools/Motion/SensorData.h"
 
 /**
@@ -23,6 +24,7 @@ STREAMABLE_WITH_BASE(JointSensorData, JointAngles,
   (ENUM_INDEXED_ARRAY(float, Joints::Joint)) torque, /**< The torque of all motors in Nm. */
   (ENUM_INDEXED_ARRAY(unsigned char, Joints::Joint)) temperatures, /**< The currents of all motors. */
   (ENUM_INDEXED_ARRAY(JointSensorData::TemperatureStatus, Joints::Joint)) status, /**< The status of all motors. */
+  (std::optional<K1ParallelState>) k1ParallelState, /**< Raw parallel encoders and IMU from the same Booster LowState, if available. */
 });
 
 inline JointSensorData::JointSensorData() :
