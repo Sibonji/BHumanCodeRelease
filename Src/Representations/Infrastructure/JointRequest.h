@@ -5,7 +5,18 @@
 #include "Representations/MotionControl/JointStiffnessMap.h"
 #include "Streaming/AutoStreamable.h"
 #include "Debugging/Debugging.h"
+#include <array>
 #include <cmath>
+#include <optional>
+
+STREAMABLE(K1ParallelAnkleRequest,
+{
+  using Values = std::array<float COMMA 4>,
+
+  (Values)({}) q, /**< Left A/B, then right A/B, in raw motor coordinates. */
+  (Values)({}) kp,
+  (Values)({}) kd,
+});
 
 STREAMABLE_WITH_BASE(JointRequest, JointAngles,
 {
@@ -27,6 +38,8 @@ STREAMABLE_WITH_BASE(JointRequest, JointAngles,
   (StiffnessData) stiffnessData, /**< the stiffness for all joints */
   (ENUM_INDEXED_ARRAY(float, Joints::Joint)) kp, /**< Position gains at 100% stiffness; -1 uses the motor parameters. */
   (ENUM_INDEXED_ARRAY(float, Joints::Joint)) kd, /**< Velocity gains, paired with kp. */
+
+  (std::optional<K1ParallelAnkleRequest>) k1ParallelAnkles, /**< Selects a parallel packet for K1. Serial angles remain available to other modules. */
 
   (bool)(false) isTorqueControl, /**< Is torque control? */
 

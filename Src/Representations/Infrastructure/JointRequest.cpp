@@ -58,6 +58,7 @@ void JointRequest::mirror(const JointRequest& other)
 {
   JointAngles::mirror(other);
   stiffnessData.mirror(other.stiffnessData);
+  k1ParallelAnkles.reset();
   FOREACH_ENUM(Joints::Joint, joint)
   {
     kp[joint] = other.kp[Joints::mirror(joint)];

@@ -99,8 +99,8 @@ STREAMABLE(WalkGenerator,
    * @return The WalkPhase
    */
   FUNCTION(std::unique_ptr<MotionPhase>(const Pose2f& step, const MotionPhase& lastPhase, float delay)) createPhase;
-  /** Optional for velocity-commanded policies: mm/s and rad/s in the robot frame. */
-  FUNCTION(std::unique_ptr<MotionPhase>(const Pose2f& velocity, const MotionPhase& lastPhase)) createPhaseAtVelocity;
+  /** Velocity in mm/s and rad/s. Pose tracking may raise the dominant translation to its calibrated minimum. */
+  FUNCTION(std::unique_ptr<MotionPhase>(const Pose2f& velocity, const MotionPhase& lastPhase, bool poseTracking)) createPhaseAtVelocity;
   /**
    * Gets information about the start positions of the feet
    *
