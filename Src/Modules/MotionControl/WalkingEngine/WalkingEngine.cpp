@@ -814,15 +814,19 @@ void WalkPhase::getNextTargetRequest(JointAngles& target)
     if(parallel)
     {
       auto& policy = engine.parallelWalk;
-      const auto feedback = policy.measure(engine.theJointAngles, K1WalkPolicy::Space::parallelWalk);
-      if(freshEntry || wasKicking)
-        policy.beginTransition(feedback.q, K1WalkPolicy::Space::parallelWalk, freshEntry, engine.walkNeuronalNetworkParameters.transitionBlendTicks);
-      const Vector3f gravity = engine.theInertialData.orientation3D.inverse() * Vector3f(0.f, 0.f, -1.f);
-      Vector3f command = type == MotionPhase::walk ? Vector3f(step.translation.x() * .001f, step.translation.y() * .001f, step.rotation) : Vector3f::Zero();
-      if(command.x() > 0.f)
-        command.x() = std::max(command.x(), engine.walkNeuronalNetworkParameters.minForwardSpeed);
-      STOPWATCH("module:WalkingEngine:apply")
-        policy.infer(engine.walkPolicy, feedback, engine.theInertialData.gyro.cast<float>(), gravity, command);
+      const auto& native = engine.theJointSensorData.k1ParallelState;
+      // SimRobot has serial hinges; new hardware logs also carry the native SDK snapshot for replay.
+      const auto feedback = native ? *native : policy.fromSerial(engine.theJointAngles, engine.theInertialData.gyro.cast<float>(),
+                                                                 engine.theInertialData.orientation3D.inverse() * Vector3f(0.f, 0.f, -1.f));
+      if(!native && SystemCall::getMode() == SystemCall::physicalRobot)
+        policy.beginTransition(feedback.q, K1WalkPolicy::Space::parallelWalk, true, 0); // Hold the measured pose until a valid native packet arrives.
+      else
+      {
+        if(freshEntry || wasKicking)
+          policy.beginTransition(feedback.q, K1WalkPolicy::Space::parallelWalk, freshEntry, engine.walkNeuronalNetworkParameters.transitionBlendTicks);
+        STOPWATCH("module:WalkingEngine:apply")
+          policy.infer(engine.walkPolicy, feedback, type == MotionPhase::walk ? step : Pose2f());
+      }
       wasKicking = false;
       oldBall = ball;
       return;
@@ -914,9 +918,9 @@ void WalkPhase::getNextTargetRequest(JointAngles& target)
     {
       auto& policy = engine.parallelWalk;
       const auto space = K1WalkPolicy::Space::serialKick;
-      policy.beginTransition(policy.measure(engine.theJointAngles, space).q, space, freshEntry, engine.walkNeuronalNetworkParameters.transitionBlendTicks);
+      policy.beginTransition(policy.serialPose(engine.theJointAngles), space, freshEntry, engine.walkNeuronalNetworkParameters.transitionBlendTicks);
       for(const auto j : jointList)
-        lastTarget.angles[j] = policy.transitionStart()[K1WalkPolicy::motor(j)];
+        lastTarget.angles[j] = policy.transitionStart()[K1ParallelState::motor(j)];
       rawFrequency = engine.frequencyParametersKick.base;
       tBase = engine.motionCycleTime + (engine.theSoleHeightDifference.difference > 0.f ? .5f : 0.f);
       oldBall = ball;
@@ -1039,7 +1043,7 @@ void WalkPhase::getNextTargetRequest(JointAngles& target)
       // is blended in the same space as the hips/knees; explicit arm requests still win.
       K1WalkPolicy::Motors serial{};
       for(const auto j : jointList)
-        serial[K1WalkPolicy::motor(j)] = engine.theJointLimits.limits[j].limit(target.angles[j]);
+        serial[K1ParallelState::motor(j)] = engine.theJointLimits.limits[j].limit(target.angles[j]);
       serial[Joints::lShoulderPitch] = serial[Joints::rShoulderPitch] = engine.armParameters.armShoulderPitch;
       serial[Joints::lShoulderRoll] = engine.armParameters.armShoulderRoll;
       serial[Joints::rShoulderRoll] = -engine.armParameters.armShoulderRoll;

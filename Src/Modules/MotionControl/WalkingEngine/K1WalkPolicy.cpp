@@ -1,4 +1,5 @@
 #include "K1WalkPolicy.h"
+#include "Math/Pose2f.h"
 #include "Representations/Configuration/JointLimits.h"
 #include "Representations/Infrastructure/JointRequest.h"
 #include "Tools/Motion/K1ParallelAnkle.h"
@@ -37,7 +38,7 @@ namespace
 
   bool sharedBodyMotor(size_t m)
   {
-    const auto j = K1WalkPolicy::joint(m);
+    const auto j = K1ParallelState::joint(m);
     return j >= Joints::firstArmJoint && j != Joints::lAnklePitch && j != Joints::lAnkleRoll && j != Joints::rAnklePitch && j != Joints::rAnkleRoll;
   }
 }
@@ -78,31 +79,41 @@ void K1WalkPolicy::configure(NeuralNetworkONNX::CompiledNN& policy)
   read("joint_stiffness", kp, true);
   read("joint_damping", kd, true);
 
-  // Warm the ORT session before the first motor frame. A real entry reseeds from feedback.
+  // Warm up as in the deploy controller: home, upright gravity, zero velocity/action/command.
+  K1ParallelState standing;
+  standing.q = home;
   beginTransition(home, Space::parallelWalk, true, 0);
-  infer(policy, Feedback{home, {}}, Vector3f::Zero(), {0, 0, -1}, Vector3f::Zero());
+  infer(policy, standing, Pose2f());
   lastTarget22.reset();
+  previousAction.fill(0.f);
 }
 
-K1WalkPolicy::Feedback K1WalkPolicy::measure(const JointAngles& serial, Space space) const
+K1WalkPolicy::Motors K1WalkPolicy::serialPose(const JointAngles& serial)
 {
-  Feedback result;
-  for(size_t m = 0; m < home.size(); ++m)
+  Motors pose;
+  for(size_t m = 0; m < pose.size(); ++m)
+    pose[m] = measuredOr(serial.angles[K1ParallelState::joint(m)], 0.f);
+  return pose;
+}
+
+K1ParallelState K1WalkPolicy::fromSerial(const JointAngles& serial, const Vector3f& gyro, const Vector3f& gravity) const
+{
+  K1ParallelState result;
+  result.q = serialPose(serial);
+  result.gyro = gyro;
+  result.gravity = gravity;
+  for(size_t m = 0; m < result.dq.size(); ++m)
+    result.dq[m] = measuredOr(serial.velocity[K1ParallelState::joint(m)], 0.f);
+  for(const auto pitch : {Joints::lAnklePitch, Joints::rAnklePitch})
   {
-    result.q[m] = measuredOr(serial.angles[joint(m)], 0.f);
-    result.dq[m] = measuredOr(serial.velocity[joint(m)], 0.f);
-  }
-  if(space == Space::parallelWalk)
-    for(const auto pitch : {Joints::lAnklePitch, Joints::rAnklePitch})
+    const size_t m = K1ParallelState::motor(pitch);
+    const auto state = K1ParallelAnkle::serialToParallel({result.q[m], result.q[m + 1]}, {result.dq[m], result.dq[m + 1]}, pitch == Joints::lAnklePitch ? 1 : -1);
+    for(int axis = 0; axis < 2; ++axis)
     {
-      const size_t m = motor(pitch);
-      const auto state = K1ParallelAnkle::serialToParallel({result.q[m], result.q[m + 1]}, {result.dq[m], result.dq[m + 1]}, pitch == Joints::lAnklePitch ? 1 : -1);
-      for(int axis = 0; axis < 2; ++axis)
-      {
-        result.q[m + axis] = state ? state->linkage.q[axis] : home[m + axis];
-        result.dq[m + axis] = state ? state->velocity[axis] : 0.f;
-      }
+      result.q[m + axis] = state ? state->linkage.q[axis] : home[m + axis];
+      result.dq[m + axis] = state ? state->velocity[axis] : 0.f;
     }
+  }
   return result;
 }
 
@@ -118,16 +129,10 @@ void K1WalkPolicy::beginTransition(const Motors& measured, Space space, bool fre
   if(freshEntry || space == Space::parallelWalk)
     filteredTargets = measured;
   if(space == Space::parallelWalk)
-    seedFromPose(transitionPose);
+    previousAction.fill(0.f); // Matches deploy/start, including re-entry after a serial kick.
   transitionTick = 0;
-  transitionBlendTicks = blendTicks;
+  transitionBlendTicks = freshEntry && space == Space::parallelWalk ? 0 : blendTicks;
   lastTarget22 = transitionPose;
-}
-
-void K1WalkPolicy::seedFromPose(const Motors& parallel)
-{
-  for(size_t m = 0; m < home.size(); ++m)
-    previousAction[m] = scale[m] != 0.f ? (parallel[m] - home[m]) / scale[m] : 0.f;
 }
 
 bool K1WalkPolicy::transitionTarget(const Motors& target)
@@ -141,12 +146,11 @@ bool K1WalkPolicy::transitionTarget(const Motors& target)
   return true;
 }
 
-void K1WalkPolicy::infer(NeuralNetworkONNX::CompiledNN& policy, const Feedback& measured, const Vector3f& gyro,
-                         const Vector3f& gravity, const Vector3f& velocityCommand)
+void K1WalkPolicy::infer(NeuralNetworkONNX::CompiledNN& policy, const K1ParallelState& measured, const Pose2f& speed)
 {
   float* input = policy.input(0).data();
-  std::copy_n(gyro.data(), 3, input);
-  std::copy_n(gravity.data(), 3, input + 3);
+  std::copy_n(measured.gyro.data(), 3, input);
+  std::copy_n(measured.gravity.data(), 3, input + 3);
   for(size_t i = 0; i < modelToMotor.size(); ++i)
   {
     const size_t m = modelToMotor[i];
@@ -154,7 +158,9 @@ void K1WalkPolicy::infer(NeuralNetworkONNX::CompiledNN& policy, const Feedback& 
     input[28 + i] = measured.dq[m];
     input[50 + i] = previousAction[m];
   }
-  std::copy_n(velocityCommand.data(), 3, input + 72);
+  input[72] = speed.translation.x() * .001f;
+  input[73] = speed.translation.y() * .001f;
+  input[74] = speed.rotation;
   if(!std::all_of(input, input + 75, [](float x) { return std::isfinite(x); }))
     return; // Hold the last target in this coordinate space on incomplete feedback.
   policy.apply();
@@ -166,11 +172,10 @@ void K1WalkPolicy::infer(NeuralNetworkONNX::CompiledNN& policy, const Feedback& 
     if(!std::isfinite(targets[m]))
       return;
   }
-  if(transitionTarget(targets))
-    seedFromPose(*lastTarget22);
-  else
-    for(size_t m = 0; m < targets.size(); ++m)
-      previousAction[m] = action[motorToModel[m]];
+  // Feedback is the raw ONNX output, never the commanded pose (even during a kick handoff).
+  for(size_t m = 0; m < targets.size(); ++m)
+    previousAction[m] = action[motorToModel[m]];
+  transitionTarget(targets);
 }
 
 void K1WalkPolicy::setKickTarget(const Motors& serial)
@@ -193,7 +198,7 @@ void K1WalkPolicy::writeRequest(const JointAngles& measured, const JointLimits& 
   request.angles[Joints::waistYaw] = 0_deg;
   for(size_t m = 2; m < filteredTargets.size(); ++m)
   {
-    const auto j = joint(m);
+    const auto j = K1ParallelState::joint(m);
     const float target = (*lastTarget22)[m];
     filteredTargets[m] = kicking ? target : emaHistoryWeight * filteredTargets[m] + (1.f - emaHistoryWeight) * target;
     if((j < Joints::firstRightArmJoint && !leftArmFree) || (j >= Joints::firstRightArmJoint && j < Joints::firstNoneArmJoint && !rightArmFree))
@@ -206,7 +211,7 @@ void K1WalkPolicy::writeRequest(const JointAngles& measured, const JointLimits& 
   if(!kicking)
     for(const auto pitch : {Joints::lAnklePitch, Joints::rAnklePitch})
     {
-      const size_t m = motor(pitch);
+      const size_t m = K1ParallelState::motor(pitch);
       const Vector2f pos(measuredOr(measured.angles[pitch], 0.f), measuredOr(measured.angles[pitch + 1], 0.f));
       const Vector2f vel(measuredOr(measured.velocity[pitch], 0.f), measuredOr(measured.velocity[pitch + 1], 0.f));
       const auto command = K1ParallelAnkle::parallelToSerialCommand(pos, vel, {filteredTargets[m], filteredTargets[m + 1]},
@@ -214,7 +219,7 @@ void K1WalkPolicy::writeRequest(const JointAngles& measured, const JointLimits& 
       // Outside the linkage workspace hold the measured serial pose with the configured serial gains.
       for(int axis = 0; axis < 2; ++axis)
       {
-        const auto j = joint(m + axis);
+        const auto j = K1ParallelState::joint(m + axis);
         request.angles[j] = limits.limits[j].limit(command ? command->target[axis] : pos[axis]);
         request.kp[j] = command ? command->kp[axis] : -1.f;
         request.kd[j] = command ? command->kd[axis] : -1.f;

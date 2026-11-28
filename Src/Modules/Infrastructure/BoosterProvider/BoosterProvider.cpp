@@ -16,6 +16,7 @@
 #include "Platform/SystemCall.h"
 #include "Platform/Time.h"
 #ifdef TARGET_ROBOT
+#include "K1LowState.h"
 #include <fcntl.h>
 #include <linux/input.h>
 #include <unistd.h>
@@ -38,7 +39,8 @@ thread_local BoosterProvider* BoosterProvider::theInstance = nullptr;
 
 BoosterProvider::BoosterProvider()
 #ifdef TARGET_ROBOT
-  : lowCmdPublisher(booster::robot::b1::kTopicJointCtrl),
+  : isK1(Global::getSettings().robotType == Settings::k1),
+    lowCmdPublisher(booster::robot::b1::kTopicJointCtrl),
     buttonEventSubscriber("rt/button_even2", [this](const void* msg)
       {buttonEventHandler(*reinterpret_cast<const booster_interface::msg::ButtonEventMsg*>(msg));}),
     lowStateSubscriber(booster::robot::b1::kTopicLowState, [this](const void* msg)
@@ -144,10 +146,16 @@ void BoosterProvider::buttonEventHandler(const booster_interface::msg::ButtonEve
 void BoosterProvider::lowStateHandler(const booster_interface::msg::LowState& lowState)
 {
   // During termination, the low state might be empty
-  if(lowState.motor_state_serial().size() != jointMapping.size())
+  if(lowState.motor_state_serial().size() != jointMapping.size() || lowState.motor_state_parallel().size() != jointMapping.size())
+  {
+    SYNC;
+    jointSensorData.k1ParallelState.reset();
     return;
+  }
 
   SYNC;
+  if(isK1)
+    jointSensorData.k1ParallelState = decodeK1ParallelState(lowState.motor_state_parallel(), jointMapping, lowState.imu_state().gyro(), lowState.imu_state().rpy());
   for(size_t joint = 0; joint < lowState.motor_state_serial().size(); ++joint)
   {
     const size_t index = jointMapping[joint];
