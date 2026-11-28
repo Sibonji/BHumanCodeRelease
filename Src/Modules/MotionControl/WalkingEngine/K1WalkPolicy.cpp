@@ -190,8 +190,11 @@ void K1WalkPolicy::setKickTarget(const Motors& serial)
   }
 }
 
-void K1WalkPolicy::writeRequest(const JointAngles& measured, const JointLimits& limits, bool kicking, float emaHistoryWeight, JointRequest& request)
+void K1WalkPolicy::writeRequest(const JointAngles& measured, const JointLimits& limits, bool kicking, float emaHistoryWeight, JointRequest& request, bool sendParallel)
 {
+  request.k1ParallelAnkles.reset();
+  if(sendParallel && !kicking)
+    request.k1ParallelAnkles.emplace();
   ASSERT(lastTarget22.has_value());
   const bool leftArmFree = request.angles[Joints::lShoulderPitch] == JointAngles::ignore;
   const bool rightArmFree = request.angles[Joints::rShoulderPitch] == JointAngles::ignore;
@@ -220,6 +223,13 @@ void K1WalkPolicy::writeRequest(const JointAngles& measured, const JointLimits& 
       for(int axis = 0; axis < 2; ++axis)
       {
         const auto j = K1ParallelState::joint(m + axis);
+        if(auto& parallel = request.k1ParallelAnkles)
+        {
+          const size_t slot = (pitch == Joints::lAnklePitch ? 0 : 2) + axis;
+          parallel->q[slot] = filteredTargets[m + axis];
+          parallel->kp[slot] = kp[m + axis];
+          parallel->kd[slot] = kd[m + axis];
+        }
         request.angles[j] = limits.limits[j].limit(command ? command->target[axis] : pos[axis]);
         request.kp[j] = command ? command->kp[axis] : -1.f;
         request.kd[j] = command ? command->kd[axis] : -1.f;

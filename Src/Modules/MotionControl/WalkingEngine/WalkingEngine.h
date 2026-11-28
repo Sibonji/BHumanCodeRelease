@@ -89,6 +89,9 @@ STREAMABLE(ConfiguredParameters,
   (TranslationPolygonParameters) normalWalkSpeed, /**< Walk speed for normal usage in mm/s and degree/s. */
   (TranslationPolygonParameters) slowWalkSpeed, /**< Slow walk speeds in mm/s and degrees/s for everything that does not need to be fast. */
   (TranslationPolygonParameters) maxPossibleSpeed, /**< The maximum speeds to extreme situations, like intercepting. */
+  (Pose2f)(Pose2f()) minPositiveWalkCommand, /**< Minimum positive single-axis velocity commands. */
+  (Pose2f)(Pose2f()) minNegativeWalkCommand, /**< Magnitudes of minimum negative single-axis velocity commands. */
+  (Angle)(0_deg) maxNegativeYawRate, /**< Magnitude of the negative yaw limit for parallel absolute commands, or zero for a symmetric limit. */
   (float) maxSideAtMaxForward, /**< Maximum allowed side speed at max forward speed (in mm/s). */
   (float) maxForwardAtMaxSide, /**< Maximum allowed forward speed at max side speed (in mm/s). */
 });

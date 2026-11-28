@@ -17,7 +17,7 @@ void WalkAtSpeedEngine::update(WalkAtAbsoluteSpeedGenerator& walkAtAbsoluteSpeed
   const auto absolute = [this](const Pose2f& requestSpeed, const MotionPhase& lastPhase)
   {
     if(theWalkGenerator.createPhaseAtVelocity)
-      return theWalkGenerator.createPhaseAtVelocity(requestSpeed, lastPhase);
+      return theWalkGenerator.createPhaseAtVelocity(requestSpeed, lastPhase, false);
     const Vector2f useMaxSpeed(requestSpeed.translation.x() >= 0.f ? theWalkingEngineOutput.maxSpeed.translation.x() : std::abs(theWalkingEngineOutput.maxSpeedBackwards),
                                theWalkingEngineOutput.maxSpeed.translation.y());
     const Pose2f speedScaling(std::abs(requestSpeed.rotation) / theWalkingEngineOutput.maxSpeed.rotation, requestSpeed.translation.array() / useMaxSpeed.array());
@@ -40,7 +40,7 @@ void WalkAtSpeedEngine::update(WalkAtRelativeSpeedGenerator& walkAtRelativeSpeed
       const auto& maxSpeed = theWalkingEngineOutput.maxSpeed;
       return theWalkGenerator.createPhaseAtVelocity(Pose2f(ratio.rotation * maxSpeed.rotation,
                                                     ratio.translation.x() * (ratio.translation.x() >= 0.f ? maxSpeed.translation.x() : theWalkingEngineOutput.maxSpeedBackwards),
-                                                    ratio.translation.y() * maxSpeed.translation.y()), lastPhase);
+                                                    ratio.translation.y() * maxSpeed.translation.y()), lastPhase, false);
     }
     return createPhase(Pose2f(theWalkingEngineOutput.maxSpeed.rotation,
                               motionRequest.walkSpeed.translation.x() > 0.f ? theWalkingEngineOutput.maxSpeed.translation.x() : std::abs(theWalkingEngineOutput.maxSpeedBackwards), theWalkingEngineOutput.maxSpeed.translation.y()),

@@ -10,6 +10,7 @@
 #include "WalkToPoseEngine.h"
 #include "Debugging/DebugDrawings3D.h"
 #include "Framework/Settings.h"
+#include "Platform/SystemCall.h"
 #include "Math/BHMath.h"
 #include "Representations/MotionControl/MotionRequest.h"
 #include "Tools/Motion/WalkUtilities.h"
@@ -181,6 +182,15 @@ std::unique_ptr<MotionPhase> WalkToPoseEngine::createPhase(const Pose2f& targetI
   {
     const Pose2f otherStep = generateStep(isLeftPhase, lastPhase, walkSpeed, true, targetInSCS, modTargetInSCS, obstacleAvoidanceInSCS, isObstacle, false);
     step.translation.y() = otherStep.translation.y();
+  }
+
+  if(useModTarget && theWalkGenerator.createPhaseAtVelocity && SystemCall::getMode() == SystemCall::simulatedRobot &&
+     !isObstacle && obstacleAvoidanceInSCS.avoidance.isZero() && !fastKeeperIntercept)
+  {
+    // Finish heading alignment in place once the precise position tolerance is reached.
+    if(targetInSCS.translation.squaredNorm() < sqr(25.f) && !targetOfInterest)
+      step = Pose2f(std::abs(targetInSCS.rotation) < 3_deg ? 0_deg : targetInSCS.rotation);
+    return theWalkGenerator.createPhaseAtVelocity(step, lastPhase, true);
   }
 
   return theWalkGenerator.createPhase(step, lastPhase, 0.f);
