@@ -816,7 +816,9 @@ void WalkPhase::getNextTargetRequest(JointAngles& target)
       if(freshEntry || wasKicking)
         policy.beginTransition(feedback.q, K1WalkPolicy::Space::parallelWalk, freshEntry, engine.walkNeuronalNetworkParameters.transitionBlendTicks);
       const Vector3f gravity = engine.theInertialData.orientation3D.inverse() * Vector3f(0.f, 0.f, -1.f);
-      const Vector3f command = type == MotionPhase::walk ? Vector3f(step.translation.x() * .001f, step.translation.y() * .001f, step.rotation) : Vector3f::Zero();
+      Vector3f command = type == MotionPhase::walk ? Vector3f(step.translation.x() * .001f, step.translation.y() * .001f, step.rotation) : Vector3f::Zero();
+      if(command.x() > 0.f)
+        command.x() = std::max(command.x(), engine.walkNeuronalNetworkParameters.minForwardSpeed);
       STOPWATCH("module:WalkingEngine:apply")
         policy.infer(engine.walkPolicy, feedback, engine.theInertialData.gyro.cast<float>(), gravity, command);
       wasKicking = false;
