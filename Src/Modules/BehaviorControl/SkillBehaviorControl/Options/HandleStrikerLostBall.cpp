@@ -11,13 +11,15 @@ option((SkillBehaviorControl) HandleStrikerLostBall,
             (unsigned)(0) lastTimeStriker,
             (bool)(false) lastWasPlayBall))
 {
-  bool playBall = theSkillRequest.skill == SkillRequest::shoot || theSkillRequest.skill == SkillRequest::pass
-                  || theSkillRequest.skill == SkillRequest::dribble || theSkillRequest.skill == SkillRequest::clear;
+  const bool playBallRequested = !theSkillRequest.keepInOwnGoalArea &&
+                                 (theSkillRequest.skill == SkillRequest::shoot || theSkillRequest.skill == SkillRequest::pass ||
+                                  theSkillRequest.skill == SkillRequest::dribble || theSkillRequest.skill == SkillRequest::clear);
 
-  if(playBall)
+  if(playBallRequested)
     lastTimeStriker = theFrameInfo.time;
-  if(lastWasPlayBall && !playBall && !theGameState.isFreeKick() && theFrameInfo.getTimeSince(lastTimeStriker) < nonStrikerSearch)
-    playBall = true;
+  const bool playBall = playBallRequested ||
+                        (!theSkillRequest.keepInOwnGoalArea && lastWasPlayBall && !theGameState.isFreeKick() &&
+                         theFrameInfo.getTimeSince(lastTimeStriker) < nonStrikerSearch);
 
   lastWasPlayBall = playBall;
 

@@ -64,7 +64,8 @@ void WalkToPoseEngine::update(WalkToPoseGenerator& walkToPoseGenerator)
 
     // doNotForceDiagonalWalk = false, so the robots always orientate towards the targetOfInterest
     return createPhase(targetInSCS, scsCognition, obstacleAvoidanceInSCS, motionRequest.walkSpeed, isLeftPhase,
-                       motionRequest.keepTargetRotation, lastPhase, false, targetOfInterest, motionRequest.sideWalkingRequest, true);
+                       motionRequest.keepTargetRotation, lastPhase, false, targetOfInterest, motionRequest.sideWalkingRequest, true,
+                       motionRequest.fastKeeperIntercept);
   };
 }
 
@@ -73,7 +74,8 @@ std::unique_ptr<MotionPhase> WalkToPoseEngine::createPhase(const Pose2f& targetI
                                                            const Pose2f& walkSpeed, bool isLeftPhase, bool keepTargetRotation,
                                                            const MotionPhase& lastPhase, const bool isFastWalkAllowed,
                                                            const std::optional<Vector2f>& targetOfInterest,
-                                                           const SideWalkingRequest::SideWalkingRequest sideWalkingRequest, const bool useModTarget) const
+                                                           const SideWalkingRequest::SideWalkingRequest sideWalkingRequest, const bool useModTarget,
+                                                           bool fastKeeperIntercept) const
 {
   Pose2f modTargetInSCS = targetInSCS;
   bool isObstacle = false;
@@ -174,10 +176,10 @@ std::unique_ptr<MotionPhase> WalkToPoseEngine::createPhase(const Pose2f& targetI
   modTargetInSCS.rotation = theWalkGenerator.getRotationRange(isLeftPhase, walkSpeed, modTargetInSCS).clamped((keepTargetRotation ? targetInSCS.rotation : modTargetInSCS.rotation));
 
   const bool isFastWalk = modTargetInSCS.translation.norm() < 400.f && isFastWalkAllowed;
-  Pose2f step = generateStep(isLeftPhase, lastPhase, walkSpeed, isFastWalk, targetInSCS, modTargetInSCS, obstacleAvoidanceInSCS, isObstacle);
+  Pose2f step = generateStep(isLeftPhase, lastPhase, walkSpeed, isFastWalk, targetInSCS, modTargetInSCS, obstacleAvoidanceInSCS, isObstacle, fastKeeperIntercept);
   if(!isFastWalk && step.translation.y() != 0.f && isObstacle)
   {
-    const Pose2f otherStep = generateStep(isLeftPhase, lastPhase, walkSpeed, true, targetInSCS, modTargetInSCS, obstacleAvoidanceInSCS, isObstacle);
+    const Pose2f otherStep = generateStep(isLeftPhase, lastPhase, walkSpeed, true, targetInSCS, modTargetInSCS, obstacleAvoidanceInSCS, isObstacle, false);
     step.translation.y() = otherStep.translation.y();
   }
 
@@ -186,17 +188,24 @@ std::unique_ptr<MotionPhase> WalkToPoseEngine::createPhase(const Pose2f& targetI
 
 Pose2f WalkToPoseEngine::generateStep(const bool isLeftPhase, const MotionPhase& lastPhase, const Pose2f& walkSpeed,
                                       const bool isFastWalk, const Pose2f&, const Pose2f& modTargetInSCS,
-                                      const MotionRequest::ObstacleAvoidance& obstacleAvoidanceInSCS, const bool isObstacle) const
+                                      const MotionRequest::ObstacleAvoidance& obstacleAvoidanceInSCS, const bool isObstacle,
+                                      bool fastKeeperIntercept) const
 {
   Pose2f step = modTargetInSCS;
   std::vector<Vector2f> translationPolygon;
   std::vector<Vector2f> translationPolygonNoCenter;
-  theWalkGenerator.getTranslationPolygon(isLeftPhase, step.rotation, lastPhase, walkSpeed, modTargetInSCS, translationPolygon, translationPolygonNoCenter, isFastWalk, false, !isObstacle);
+  const bool fastSideWalk = theWalkGenerator.getTranslationPolygon(
+    isLeftPhase, step.rotation, lastPhase, walkSpeed, modTargetInSCS, translationPolygon, translationPolygonNoCenter, isFastWalk, false, !isObstacle,
+    fastKeeperIntercept && !isObstacle && obstacleAvoidanceInSCS.avoidance.isZero());
+  if(fastSideWalk)
+    step.translation.y() *= keeperInterceptLateralGain;
 
-  if(isObstacle && translationPolygon.size() >= 4)
+  const Vector2f& targetDirection = fastSideWalk ? step.translation : modTargetInSCS.translation;
+  const Vector2f targetDirectionWithAvoidance = obstacleAvoidanceInSCS.avoidance + targetDirection.normalized(std::max(0.f, 1.f - obstacleAvoidanceInSCS.avoidance.norm()));
+  const bool hasAvoidanceDirection = targetDirectionWithAvoidance.squaredNorm() > 0.f;
+  if(isObstacle && translationPolygon.size() >= 4 && hasAvoidanceDirection)
   {
     Vector2f p1;
-    const Vector2f targetDirectionWithAvoidance = obstacleAvoidanceInSCS.avoidance + modTargetInSCS.translation.normalized(std::max(0.f, 1.f - obstacleAvoidanceInSCS.avoidance.norm()));
     VERIFY(Geometry::getIntersectionOfLineAndConvexPolygon(translationPolygonNoCenter, Geometry::Line(Vector2f(0.f, 0.f),
                                                            targetDirectionWithAvoidance / targetDirectionWithAvoidance.norm()), p1, false));
 
@@ -207,20 +216,17 @@ Pose2f WalkToPoseEngine::generateStep(const bool isLeftPhase, const MotionPhase&
       step.translation /= (std::max(xRatio, yRatio));
   }
 
-  if(Geometry::isPointInsideConvexPolygon(translationPolygonNoCenter.data(), static_cast<int>(translationPolygonNoCenter.size()), step.translation))
-    step.translation = step.translation;
-  else
+  if(!Geometry::isPointInsideConvexPolygon(translationPolygonNoCenter.data(), static_cast<int>(translationPolygonNoCenter.size()), step.translation))
   {
+    if(!hasAvoidanceDirection)
+    {
+      ANNOTATION("WalkToPoseEngine:Avoidance", "Avoidance resulted in direction vector (0,0)");
+      return Pose2f(step.rotation, 0, 0);
+    }
+
     Vector2f p1;
-    const Vector2f targetDirectionWithAvoidance = obstacleAvoidanceInSCS.avoidance + modTargetInSCS.translation.normalized(std::max(0.f, 1.f - obstacleAvoidanceInSCS.avoidance.norm()));
     if(Geometry::isPointInsideConvexPolygon(translationPolygonNoCenter.data(), static_cast<int>(translationPolygonNoCenter.size()), Vector2f(0.f, 0.f)))
     {
-      if(targetDirectionWithAvoidance == Vector2f::Zero())
-      {
-        ANNOTATION("WalkToPoseEngine:Avoidance", "Avoidance resulted in direction vector (0,0)");
-        return Pose2f(step.rotation, 0, 0);
-      }
-
       VERIFY(Geometry::getIntersectionOfLineAndConvexPolygon(translationPolygonNoCenter, Geometry::Line(Vector2f(0.f, 0.f),
                                                              targetDirectionWithAvoidance / targetDirectionWithAvoidance.norm()), p1, false));
       step.translation = p1;
@@ -231,13 +237,18 @@ Pose2f WalkToPoseEngine::generateStep(const bool isLeftPhase, const MotionPhase&
       {
         if(std::abs(modTargetInSCS.translation.y()) >= std::abs(p1.y()))
         {
-          const float sign = static_cast<float>(sgnPos(modTargetInSCS.translation.y()));
-          Vector2f newTarget(modTargetInSCS.translation.x(), std::min(std::abs(modTargetInSCS.translation.y()), translationPolygonNoCenter[0].y()) * sign);
-          Vector2f p2;
-          const Vector2f newDirection(targetDirectionWithAvoidance.x(), 0.f);
-          VERIFY(Geometry::getIntersectionOfLineAndConvexPolygon(translationPolygonNoCenter, Geometry::Line(Vector2f(0.f, newTarget.y() * 0.99f),
-                                                                 newDirection / newDirection.norm()), p2, false));
-          step.translation.y() = p2.y();
+          // Keep the forward step and find the lateral limit at that x-coordinate.
+          const Vector2f lateralTarget(p1.x(), modTargetInSCS.translation.y());
+          if(Geometry::isPointInsideConvexPolygon(translationPolygonNoCenter.data(), static_cast<int>(translationPolygonNoCenter.size()), lateralTarget))
+            step.translation = lateralTarget;
+          else
+          {
+            const float lateralChange = lateralTarget.y() - p1.y();
+            const float direction = static_cast<float>(sgnPos(lateralChange));
+            Vector2f lateralLimit;
+            if(Geometry::getIntersectionOfLineAndConvexPolygon(translationPolygonNoCenter, Geometry::Line(lateralTarget, Vector2f(0.f, direction)), lateralLimit, false))
+              step.translation.y() += direction * Rangef(0.f, std::abs(lateralChange)).limit(direction * (lateralLimit.y() - p1.y()));
+          }
         }
       }
     }

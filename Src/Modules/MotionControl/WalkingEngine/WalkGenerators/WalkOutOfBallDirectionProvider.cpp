@@ -52,7 +52,7 @@ void WalkOutOfBallDirectionProvider::update(WalkOutOfBallDirection& theWalkOutOf
     Vector2f walkOutVector = Vector2f::polar(ballLineDistance, orthPointDirection) + orthPoint;
     std::vector<Vector2f> translationPolygon;
     std::vector<Vector2f> translationPolygonNoCenter;
-    theWalkGenerator.getTranslationPolygon(isLeftPhase, 0.f, lastPhase, motionRequest.walkSpeed, walkOutVector, translationPolygon, translationPolygonNoCenter, false, false, false);
+    theWalkGenerator.getTranslationPolygon(isLeftPhase, 0.f, lastPhase, motionRequest.walkSpeed, walkOutVector, translationPolygon, translationPolygonNoCenter, false, false, false, false);
 
     if(!Geometry::isPointInsideConvexPolygon(translationPolygon.data(), static_cast<int>(translationPolygon.size()), walkOutVector))
     {

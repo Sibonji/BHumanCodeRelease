@@ -457,7 +457,71 @@ SkillRequest Behavior::update(Strategy::Type strategy, Agent& self, std::vector<
   assignRoles(agents, self, otherAgents);
 
   // Determine the skill request.
-  return execute(self, otherAgents);
+  SkillRequest request = execute(self, otherAgents);
+  if(keepGoalkeeperInGoalArea(self, otherAgents))
+    request = limitGoalkeeperMovement(self, request);
+  return request;
+}
+
+bool Behavior::keepGoalkeeperInGoalArea(const Agent& agent, const std::vector<const Agent*>& otherAgents) const
+{
+  // With GameController, do not wait for the first team message or count penalized players.
+  const bool hasTeammates = theGameState.gameControllerActive ? theGameState.ownTeam.numOfActivePlayers() > 1 : !otherAgents.empty();
+  // The keeper must still be able to take the prescribed position on the goal line at a penalty.
+  return agent.isGoalkeeper && hasTeammates && !(theGameState.isPenaltyKick() && theGameState.isForOpponentTeam());
+}
+
+SkillRequest Behavior::limitGoalkeeperMovement(const Agent& agent, SkillRequest request) const
+{
+  constexpr float goalAreaMargin = 200.f;
+  const Rangef goalAreaX(theFieldDimensions.xPosOwnGoalLine, theFieldDimensions.xPosOwnGoalArea);
+  const Rangef goalAreaY(theFieldDimensions.yPosRightGoalArea, theFieldDimensions.yPosLeftGoalArea);
+  const Rangef targetX(goalAreaX.min + goalAreaMargin, goalAreaX.max - goalAreaMargin);
+  const Rangef targetY(goalAreaY.min + goalAreaMargin, goalAreaY.max - goalAreaMargin);
+  const Vector2f& position = agent.pose.translation;
+
+  // Meet an incoming shot at the current depth instead of running out to the ball.
+  const float guardX = targetX.limit(position.x());
+  const Vector2f& ball = theFieldBall.positionOnField;
+  const Vector2f& ballEnd = theFieldBall.endPositionOnField;
+  const bool canPlayBall = theGameState.isPlaying() && !theGameState.stopped && !theGameState.isFreeKick();
+  const float clearReach = theBehaviorParameters.goalkeeperClearMaxOutsideDistance;
+  // Leave room for the last walking step to finish before reaching the clearance limit.
+  constexpr float clearanceStepMargin = 100.f;
+  const bool canClear = canPlayBall && !theGameState.isKickOff() && !theGameState.isPenaltyKick() &&
+                        agent.isUpright && theFieldBall.ballWasSeen(250) &&
+                        theFieldBall.velocityRelative.squaredNorm() <= sqr(theBehaviorParameters.goalkeeperClearMaxBallSpeed) &&
+                        ball.x() >= goalAreaX.min && ballEnd.x() >= goalAreaX.min &&
+                        theFieldDimensions.distanceToOwnGoalArea(ball) <= clearReach &&
+                        theFieldDimensions.distanceToOwnGoalArea(ballEnd) <= clearReach &&
+                        position.x() >= goalAreaX.min && theFieldDimensions.distanceToOwnGoalArea(position) <= clearReach - clearanceStepMargin;
+  if(canClear)
+    request = SkillRequest::Builder::clear();
+  else if(canPlayBall && theFieldBall.ballWasSeen() && ball.x() > guardX && ballEnd.x() <= guardX)
+  {
+    // Use the shot trajectory directly, including when the restart rules disallow a direct goal.
+    const float slope = (ballEnd.y() - ball.y()) / (ballEnd.x() - ball.x());
+    const float goalLineY = ball.y() + (goalAreaX.min - ball.x()) * slope;
+    const float postMargin = theFieldDimensions.goalPostRadius + theBallSpecification.radius;
+    if(goalLineY >= theFieldDimensions.yPosRightGoal - postMargin && goalLineY <= theFieldDimensions.yPosLeftGoal + postMargin)
+    {
+      const float interceptY = ball.y() + (guardX - ball.x()) * slope;
+      request = SkillRequest::Builder::walkTo(Pose2f(0.f, guardX, interceptY));
+      request.keeperIntercept = true;
+    }
+  }
+
+  if(!canClear && theGameState.isPlaying() && request.skill != SkillRequest::walk &&
+          (!goalAreaX.isInside(position.x()) || !goalAreaY.isInside(position.y())))
+    request = SkillRequest::Builder::walkTo(Pose2f(0.f, targetX.limit(position.x()), targetY.limit(position.y())));
+
+  if(request.skill == SkillRequest::walk)
+  {
+    request.target.translation.x() = targetX.limit(request.target.translation.x());
+    request.target.translation.y() = targetY.limit(request.target.translation.y());
+  }
+  request.keepInOwnGoalArea = true;
+  return request;
 }
 
 void Behavior::assignPositions(Tactic::Type tactic, SetPlay::Type setPlay, std::vector<Agent>& agents, bool dontChangePositions, bool& proposedMirror, bool& acceptedMirror)
@@ -1032,6 +1096,9 @@ const Agent* Behavior::determineActiveAgent(Agent& self, SetPlay::Type& setPlay,
   // the ball.
   const auto canBeActive = [&](const Agent& agent, bool wasActive, bool ballNeeded) -> bool
   {
+    if(keepGoalkeeperInGoalArea(agent, otherAgents))
+      return false;
+
     // This checks for the ball age when the message was sent.
     const bool ballWasSeen = agent.timestamp <= agent.timeWhenBallLastSeen + theBehaviorParameters.ballSeenThreshold;
     // Agents who believe in a different ball don't compete.

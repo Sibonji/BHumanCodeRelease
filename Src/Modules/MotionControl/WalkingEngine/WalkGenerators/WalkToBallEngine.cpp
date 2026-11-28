@@ -157,7 +157,7 @@ void WalkToBallEngine::update(WalkToBallGenerator& walkToBallGenerator)
     {
       std::vector<Vector2f> translationPolygon;
       std::vector<Vector2f> translationPolygonNoCenter;
-      theWalkGenerator.getTranslationPolygon(isLeftPhase, step.rotation, lastPhase, walkSpeed, modTargetInSCS, translationPolygon, translationPolygonNoCenter, fastWalk, false, true);
+      theWalkGenerator.getTranslationPolygon(isLeftPhase, step.rotation, lastPhase, walkSpeed, modTargetInSCS, translationPolygon, translationPolygonNoCenter, fastWalk, false, true, false);
 
       if(Geometry::isPointInsideConvexPolygon(translationPolygon.data(), static_cast<int>(translationPolygon.size()), modTargetInSCS.translation))
         step.translation = modTargetInSCS.translation;

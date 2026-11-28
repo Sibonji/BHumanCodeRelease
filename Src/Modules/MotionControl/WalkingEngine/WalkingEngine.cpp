@@ -67,6 +67,10 @@ WalkingEngine::WalkingEngine():
   translationPolygon.emplace_back(Vector2f(-fastSpeed.maxSpeedBackwards, maxSideAtMaxForward));
   translationPolygon.emplace_back(Vector2f(-maxBackwardAtMaxSide, fastSpeed.maxSpeed.translation.y()));
 
+  translationPolygonKeeperIntercept = translationPolygon;
+  for(const unsigned vertex : {0u, 3u, 4u, 7u})
+    translationPolygonKeeperIntercept[vertex].y() = std::copysign(maxKeeperInterceptSideSpeed, translationPolygon[vertex].y());
+
   const auto& maxSpeedMP = configuredParameters.maxPossibleSpeed;
   const float maxBackwardAtMaxSideMP = std::min(maxSpeedMP.maxSpeed.translation.x(), std::min(maxSpeedMP.maxSpeedBackwards, configuredParameters.maxForwardAtMaxSide));
   const float maxForwardAtMaxSideMP = std::min(maxSpeedMP.maxSpeed.translation.x(), configuredParameters.maxForwardAtMaxSide);
@@ -395,12 +399,12 @@ void WalkingEngine::update(WalkGenerator& walkGenerator)
   {
     std::vector<Vector2f> translationPolygon;
     std::vector<Vector2f> translationPolygonNoCenter;
-    walkGenerator.getTranslationPolygon(isLeftPhase, 0, lastPhase, walkSpeedRatio, step, translationPolygon, translationPolygonNoCenter, isFastWalk, false, false);
+    walkGenerator.getTranslationPolygon(isLeftPhase, 0, lastPhase, walkSpeedRatio, step, translationPolygon, translationPolygonNoCenter, isFastWalk, false, false, false);
 
     return walkGenerator.getStepRotationRangeOther(isLeftPhase, walkSpeedRatio, step, isFastWalk, translationPolygon, ignoreXTranslation, clipTranslation);
   };
 
-  walkGenerator.getTranslationPolygon = [this](const bool, float rotation, const MotionPhase& lastPhase, const Pose2f& walkSpeedRatio, const Pose2f& walkTarget, std::vector<Vector2f>& translationPolygon, std::vector<Vector2f>& translationPolygonNoCenter, const bool fastWalk, const bool useMaxPossibleStepSize, const bool useWalkSpeedScaling)
+  walkGenerator.getTranslationPolygon = [this](const bool, float rotation, const MotionPhase& lastPhase, const Pose2f& walkSpeedRatio, const Pose2f& walkTarget, std::vector<Vector2f>& translationPolygon, std::vector<Vector2f>& translationPolygonNoCenter, const bool fastWalk, const bool useMaxPossibleStepSize, const bool useWalkSpeedScaling, const bool requestFastKeeperIntercept)
   {
     bool useFastWalk = fastWalk;
     // After an InWalkKick, the next steps are balance steps to ensure that the robot will not fall
@@ -409,6 +413,13 @@ void WalkingEngine::update(WalkGenerator& walkGenerator)
 
     Vector2f frontLeft, backRight;
     const Pose2f lastStep = lastPhase.type == MotionPhase::walk ? static_cast<const WalkPhase&>(lastPhase).step : Pose2f();
+    const float recentForwardSpeed = std::abs(theVelocityEstimation.highestLastQuarterSecond.translation.x());
+    const float forwardDistance = std::abs(walkTarget.translation.x());
+    const bool fastKeeperIntercept = requestFastKeeperIntercept && !useMaxPossibleStepSize &&
+                                     Global::getSettings().robotType == Settings::k1 &&
+                                     forwardDistance <= 200.f && forwardDistance < std::abs(walkTarget.translation.y()) &&
+                                     recentForwardSpeed <= 300.f && std::abs(lastStep.translation.x()) <= 300.f &&
+                                     std::abs(walkTarget.rotation) <= 15_deg;
     const Vector2f maxStepSizeChange = commonSpeedParameters.maxAcceleration; // TODO should be a value per second and scaled down to 20 ms time
     const Vector2f maxStepSizeChangeToZero = commonSpeedParameters.maxDeceleration;
     if(lastStep.translation.x() > 0.f)
@@ -431,13 +442,18 @@ void WalkingEngine::update(WalkGenerator& walkGenerator)
     frontLeft.y() = 3000.f;
     if(parallelWalkEnabled)
     {
-      frontLeft.y() = std::max(0.f, lastStep.translation.y() + (lastStep.translation.y() < 0.f ? maxStepSizeChangeToZero.y() : maxStepSizeChange.y()));
-      backRight.y() = std::min(0.f, lastStep.translation.y() - (lastStep.translation.y() > 0.f ? maxStepSizeChangeToZero.y() : maxStepSizeChange.y()));
+      // The ONNX velocity command is updated at 50 Hz. A shot needs a faster lateral ramp.
+      constexpr float keeperSideSpeedIncrement = 100.f; // mm/s per update
+      const float sideIncrement = fastKeeperIntercept ? std::max(maxStepSizeChange.y(), keeperSideSpeedIncrement) : maxStepSizeChange.y();
+      frontLeft.y() = std::max(0.f, lastStep.translation.y() + (lastStep.translation.y() < 0.f ? maxStepSizeChangeToZero.y() : sideIncrement));
+      backRight.y() = std::min(0.f, lastStep.translation.y() - (lastStep.translation.y() > 0.f ? maxStepSizeChangeToZero.y() : sideIncrement));
     }
 
     // Get max walk speed
     Vector2f useSpeed = useMaxPossibleStepSize ? configuredParameters.maxPossibleSpeed.maxSpeed.translation : configuredParameters.fastWalkSpeed.maxSpeed.translation;
     const float useSpeedBackwards = useMaxPossibleStepSize ? configuredParameters.maxPossibleSpeed.maxSpeedBackwards : configuredParameters.fastWalkSpeed.maxSpeedBackwards;
+    if(fastKeeperIntercept)
+      useSpeed.y() = maxKeeperInterceptSideSpeed;
 
     // Limit to maximum speed (which is influenced by the rotation).
     // When the arms are on the back, the robot will unintentionally turn more in each step.
@@ -447,7 +463,7 @@ void WalkingEngine::update(WalkGenerator& walkGenerator)
     // Walk target scaling
     Rangef maxXSpeedForward = Rangef(commonSpeedParameters.xTargetScaling.walkSpeed.min, commonSpeedParameters.xTargetScaling.walkSpeed.max);
     Rangef maxXSpeedBackward = maxXSpeedForward;
-    Rangef maxYSpeed = Rangef(commonSpeedParameters.yTargetScaling.walkSpeed.min, commonSpeedParameters.yTargetScaling.walkSpeed.max);
+    Rangef maxYSpeed = fastKeeperIntercept ? Rangef(maxKeeperInterceptSideSpeed, maxKeeperInterceptSideSpeed) : commonSpeedParameters.yTargetScaling.walkSpeed;
 
     // Clip based on currently max allowed walk speeds
     maxXSpeedForward.min = std::min(maxXSpeedForward.min, useSpeed.x());
@@ -492,15 +508,20 @@ void WalkingEngine::update(WalkGenerator& walkGenerator)
     Vector2f frontLeftNoCenter = frontLeft;
     Vector2f backRightNoCenter = backRight;
 
-    const float maxSideRatio = Rangef::ZeroOneRange().limit(std::max(0.f, std::abs(theVelocityEstimation.highestLastQuarterSecond.translation.x()) - 500.f) / 1500.f);
-    backRight.y() = std::max(backRight.y(), mapToRange(maxSideRatio, 0.f, 1.f, -configuredParameters.maxPossibleSpeed.maxSpeed.translation.y(), -configuredParameters.maxSideAtMaxForward));
-    frontLeft.y() = std::min(frontLeft.y(), mapToRange(maxSideRatio, 0.f, 1.f, configuredParameters.maxPossibleSpeed.maxSpeed.translation.y(), configuredParameters.maxSideAtMaxForward));
+    const float maxSideRatio = Rangef::ZeroOneRange().limit(std::max(0.f, recentForwardSpeed - 500.f) / 1500.f);
+    const float maxSideSpeed = fastKeeperIntercept ? maxKeeperInterceptSideSpeed : configuredParameters.maxPossibleSpeed.maxSpeed.translation.y();
+    const float sideLimit = mapToRange(maxSideRatio, 0.f, 1.f, maxSideSpeed, configuredParameters.maxSideAtMaxForward);
+    backRight.y() = std::max(backRight.y(), -sideLimit);
+    frontLeft.y() = std::min(frontLeft.y(), sideLimit);
 
-    generateTranslationPolygon(translationPolygon, backRight, frontLeft, useMaxPossibleStepSize);
-    generateTranslationPolygon(translationPolygonNoCenter, backRightNoCenter, frontLeftNoCenter, useMaxPossibleStepSize);
+    const auto& original = fastKeeperIntercept ? translationPolygonKeeperIntercept :
+                           useMaxPossibleStepSize ? translationPolygonMaxPossible : this->translationPolygon;
+    generateTranslationPolygon(translationPolygon, backRight, frontLeft, original);
+    generateTranslationPolygon(translationPolygonNoCenter, backRightNoCenter, frontLeftNoCenter, original);
 
     ASSERT(translationPolygon.size() != 0);
     ASSERT(translationPolygonNoCenter.size() != 0);
+    return fastKeeperIntercept;
   };
 
   walkGenerator.generateTranslationPolygon = [this](const bool, const Angle rotation, const Pose2f& walkSpeedRatio,
@@ -516,7 +537,7 @@ void WalkingEngine::update(WalkGenerator& walkGenerator)
     frontLeft.x() = std::max(frontLeft.x() * maxXRatio, .01f);
     backRight.y() = std::min(backRight.y() * maxYRatio, -.01f);
     frontLeft.y() = std::max(frontLeft.y() * maxYRatio, .01f);
-    generateTranslationPolygon(translationPolygon, backRight, frontLeft, useMaxPossibleStepSize);
+    generateTranslationPolygon(translationPolygon, backRight, frontLeft, useMaxPossibleStepSize ? translationPolygonMaxPossible : this->translationPolygon);
   };
 
   walkGenerator.getStartOffsetOfNextWalkPhase = [this](const MotionPhase&)
@@ -601,10 +622,9 @@ void WalkingEngine::filterTranslationPolygon(std::vector<Vector2f>& polygonOut, 
   }
 }
 
-void WalkingEngine::generateTranslationPolygon(std::vector<Vector2f>& polygon, const Vector2f& backRight, const Vector2f& frontLeft, const bool useMaxPossibleStepSize)
+void WalkingEngine::generateTranslationPolygon(std::vector<Vector2f>& polygon, const Vector2f& backRight, const Vector2f& frontLeft,
+                                               const std::vector<Vector2f>& original)
 {
-  ASSERT(!translationPolygon.empty());
-  const std::vector<Vector2f>& original = useMaxPossibleStepSize ? translationPolygonMaxPossible : translationPolygon;
   ASSERT(original.size() == 8);
   std::vector<Vector2f> translationPolygonTemp = original;
   for(Vector2f& edge : translationPolygonTemp)

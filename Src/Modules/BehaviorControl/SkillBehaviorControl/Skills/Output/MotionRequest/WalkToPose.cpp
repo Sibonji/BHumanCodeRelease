@@ -21,6 +21,7 @@ option((SkillBehaviorControl) WalkToPose,
   theMotionRequest.walkTarget = target;
   theMotionRequest.walkSpeed = speed;
   theMotionRequest.keepTargetRotation = keepTargetRotation;
+  theMotionRequest.fastKeeperIntercept = false;
   theMotionRequest.obstacleAvoidance = obstacleAvoidance;
   theMotionRequest.targetOfInterest = targetOfInterest;
   theMotionRequest.sideWalkingRequest = sideWalkingRequest;

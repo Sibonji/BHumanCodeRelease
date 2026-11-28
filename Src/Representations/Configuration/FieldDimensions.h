@@ -16,6 +16,7 @@
 #include "Streaming/AutoStreamable.h"
 #include "Math/Geometry.h"
 #include "Streaming/EnumIndexedArray.h"
+#include <algorithm>
 
 STREAMABLE(SimpleFieldDimensions,
 {,
@@ -178,6 +179,13 @@ public:
   bool isInsideOwnHalf(const Vector2f& p) const
   {
     return p.x() <= xPosHalfwayLine && p.x() >= xPosOwnGoalLine && p.y() <= yPosLeftTouchline && p.y() >= yPosRightTouchline;
+  }
+
+  /** Returns the shortest distance from a point to the own goal area, in mm. */
+  float distanceToOwnGoalArea(const Vector2f& p) const
+  {
+    return (p - Vector2f(std::clamp(p.x(), xPosOwnGoalLine, xPosOwnGoalArea),
+                         std::clamp(p.y(), yPosRightGoalArea, yPosLeftGoalArea))).norm();
   }
 
   /**

@@ -79,6 +79,7 @@ void SkillBehaviorControl::update(ActivationGraph&)
   theMotionRequest.ballEstimateTimestamp = theFrameInfo.time;
   theMotionRequest.ballTimeWhenLastSeen = theBallModel.timeWhenLastSeen;
   theMotionRequest.targetOfInterest.reset();
+  theMotionRequest.fastKeeperIntercept = false;
 
   if(theEnhancedKeyStates.hitStreak[KeyStates::walk] == 3 && !theEnhancedKeyStates.pressed[KeyStates::stand])
   {
@@ -101,8 +102,9 @@ void SkillBehaviorControl::update(ActivationGraph&)
   execute(root);
   endFrame();
 
-  theMotionRequest.shouldInterceptBall = theInterceptBallInformation.intercept && !theBehaviorStateInformation.remoteControlActive;
-  theMotionRequest.shouldWalkOutOfBallLine = theInterceptBallInformation.walkOutOfBallPath && !theBehaviorStateInformation.remoteControlActive;
+  const bool allowBallReaction = !theBehaviorStateInformation.remoteControlActive && !theSkillRequest.keepInOwnGoalArea;
+  theMotionRequest.shouldInterceptBall = theInterceptBallInformation.intercept && allowBallReaction;
+  theMotionRequest.shouldWalkOutOfBallLine = theInterceptBallInformation.walkOutOfBallPath && allowBallReaction;
 
   theLibCheck.performCheck();
 }
@@ -118,6 +120,11 @@ void SkillBehaviorControl::executeRequest()
       timeWhenAnnouncedEmptySkillRequest = theFrameInfo.time;
     }
   }
+  else if(theSkillRequest.skill == SkillRequest::clear && theSkillRequest.keepInOwnGoalArea)
+  {
+    // The team's field players can duel or dribble. The goalkeeper only clears.
+    ClearBall();
+  }
   else if(theSkillRequest.skill == SkillRequest::shoot ||
           theSkillRequest.skill == SkillRequest::pass ||
           theSkillRequest.skill == SkillRequest::dribble ||
@@ -132,7 +139,7 @@ void SkillBehaviorControl::executeRequest()
     // Check if a pass is communicated
     for(const Teammate& teammate : theTeamData.teammates)
     {
-      if(teammate.theBehaviorStatus.passTarget == theGameState.playerNumber)
+      if(!theSkillRequest.keepInOwnGoalArea && teammate.theBehaviorStatus.passTarget == theGameState.playerNumber)
       {
         // Communicated message is not too old
         if(theFrameInfo.getTimeSince(teammate.theFrameInfo.time) < ignoreReceivePassAfterTime)
@@ -151,7 +158,8 @@ void SkillBehaviorControl::executeRequest()
       }
     }
     // Continue ReceivePass after communication stopped. Assume the sender just kicked the ball
-    if(theFrameInfo.getTimeSince(lastReceivePassRequestTimestamp) < continueReceivePassTime && receivePassPlayerNumber != -1)
+    if(!theSkillRequest.keepInOwnGoalArea &&
+       theFrameInfo.getTimeSince(lastReceivePassRequestTimestamp) < continueReceivePassTime && receivePassPlayerNumber != -1)
     {
       theBehaviorStatus.passOrigin = receivePassPlayerNumber;
       ReceivePass({.playerNumber = receivePassPlayerNumber});
@@ -172,14 +180,21 @@ void SkillBehaviorControl::executeRequest()
       case SkillRequest::walk:
       {
         const Pose2f targetPose = theRobotPose.inverse() * theSkillRequest.target;
-        const ReduceWalkSpeedType::ReduceWalkSpeedType reduceWalkSpeedType = theGameState.isGoalkeeper() ? ReduceWalkSpeedType::distanceBased : ReduceWalkSpeedType::normal;
+        const bool keeperIntercept = theSkillRequest.keeperIntercept;
+        const ReduceWalkSpeedType::ReduceWalkSpeedType reduceWalkSpeedType = keeperIntercept ? ReduceWalkSpeedType::noChange :
+                                                                           theGameState.isGoalkeeper() ? ReduceWalkSpeedType::distanceBased :
+                                                                           ReduceWalkSpeedType::normal;
 
         if(theFieldBall.ballWasSeen(7000) || theTeamBallModel.isValid)
         {
-          WalkToPointObstacle({.target = theRobotPose.inverse() * theSkillRequest.target,
+          WalkToPointObstacle({.target = targetPose,
                                .reduceWalkSpeedType = reduceWalkSpeedType,
                                .disableObstacleAvoidance = theGameState.isGoalkeeper() && (!theGameState.isGoalKick() || !theGameState.isForOwnTeam()),
+                               .disableAligning = keeperIntercept,
+                               .disableStanding = keeperIntercept,
                                .targetOfInterest = theFieldBall.recentBallPositionRelative()}); // TODO: set the right parameters
+          theMotionRequest.fastKeeperIntercept = keeperIntercept && theMotionRequest.motion == MotionRequest::walkToPose &&
+                                                 theMotionRequest.keepTargetRotation;
 
           if(theMotionInfo.isMotion(MotionPhase::stand))
             LookActive({.withBall = true,
@@ -190,7 +205,7 @@ void SkillBehaviorControl::executeRequest()
         }
         else
         {
-          WalkToPointObstacle({.target = theRobotPose.inverse() * theSkillRequest.target,
+          WalkToPointObstacle({.target = targetPose,
                                .reduceWalkSpeedType = reduceWalkSpeedType,
                                .disableObstacleAvoidance = theGameState.isGoalkeeper()}); // TODO: set the right parameters
           LookActive();
