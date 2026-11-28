@@ -254,8 +254,15 @@ void GameStateProvider::update(GameState& gameState)
     gameState.phase = convertGameControllerDataToPhase(theGameControllerData);
 
     const auto gameControllerState = convertGameControllerDataToState(theGameControllerData);
+    const bool endingRestart = gameControllerState == GameState::playing && gameState.isPlaying() &&
+                               (gameState.isKickOff() || gameState.isPenaltyKick() || gameState.isFreeKick());
+    // Ball Free explicitly releases an active restart, including one started by a local whistle.
+    const bool ballFree = endingRestart &&
+                          theFrameInfo.getTimeSince(theGameControllerData.timeLastPacketReceived) < gameControllerTimeout &&
+                          theGameControllerData.state == STATE_PLAYING && theGameControllerData.setPlay == SET_PLAY_NONE &&
+                          theGameControllerData.secondaryTime == 0 && theGameControllerData.kickingTeam == KICKING_TEAM_NONE;
     // When the guessed state and the state from the GameController match, we can trust the GameController again.
-    gameStateOverridden &= gameState.state != gameControllerState;
+    gameStateOverridden &= gameState.state != gameControllerState && !ballFree;
     // States other than SET or PLAYING are always true.
     gameStateOverridden &= GameState::isSet(gameControllerState) || GameState::isPlaying(gameControllerState);
     // SET is true when switching there from READY.
@@ -263,7 +270,7 @@ void GameStateProvider::update(GameState& gameState)
     // If a free kick changes, the state is true.
     gameStateOverridden &= GameState::isFreeKick(gameControllerState) == GameState::isFreeKick(lastGameControllerState) &&
                            (!GameState::isFreeKick(gameControllerState) || lastGameControllerState == gameControllerState);
-    if(!gameStateOverridden && gameControllerState != gameState.state)
+    if(!gameStateOverridden && gameControllerState != gameState.state && (!endingRestart || ballFree))
     {
       // Ignore older whistles when switching to some states.
       if((!gameState.isSet() && GameState::isSet(gameControllerState)) ||

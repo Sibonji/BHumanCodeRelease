@@ -16,14 +16,11 @@
 #include "Streaming/InStreams.h"
 #include "Streaming/OutStreams.h"
 #include "TestUtils.h"
+#include <MainWindow.h>
+#include <QCoreApplication>
 #include <format>
 #include <fstream>
 #include <regex>
-#ifdef MACOS
-#include <MainWindow.h>
-#include <QApplication>
-#include <QTimer>
-#endif
 
 using TestUtils::ExpressionEvaluator;
 
@@ -588,13 +585,10 @@ TestController::TestAction TestController::finishTestCycle()
     {
       const int result = (testState.numOfSuccess == testParams.numOfTestRuns || testParams.testType == game)
                         ? EXIT_SUCCESS : EXIT_FAILURE;
-#ifndef MACOS
-      exit(result);
-#else
       MainWindow* mainWindow = static_cast<MainWindow*>(RoboCupCtrl::application);
-      QTimer::singleShot(0, mainWindow, SLOT(closeFile()));
-      QTimer::singleShot(0, mainWindow, [result] {QApplication::exit(result);});
-#endif
+      // Stop the simulated robot threads before process-wide cleanup starts.
+      QMetaObject::invokeMethod(mainWindow, "closeFile", Qt::QueuedConnection);
+      QMetaObject::invokeMethod(QCoreApplication::instance(), "exit", Qt::QueuedConnection, Q_ARG(int, result));
     }
     return TestController::stop;
   }
