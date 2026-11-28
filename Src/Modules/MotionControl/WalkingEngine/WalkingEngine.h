@@ -113,6 +113,7 @@ STREAMABLE(WalkNeuronalNetworkParameters,
 {,
   (std::string) modelName, /** Neural Network name. Must be .onnx or .hdf5. */
   (bool)(false) useParallelOnnxWalk,
+  (float)(0.f) minForwardSpeed, /**< Minimum positive forward command to the parallel policy in m/s. */
   (float)(0.8f) emaHistoryWeight, /**< Previous target weight per 2 ms motor frame. */
   (unsigned)(3) transitionBlendTicks, /**< Number of 20 ms targets to blend on policy entry. */
   (float) velocityFactor, /**< Factor for the joint velocities. */
