@@ -75,6 +75,7 @@ STREAMABLE(MotionRequest,
   (SideWalkingRequest::SideWalkingRequest)(SideWalkingRequest::allowed) sideWalkingRequest, /**< Requests how side walking is allowed to be used. */
   (bool)(false) shouldInterceptBall, /**< If the ball should be intercepted. */
   (bool)(false) shouldWalkOutOfBallLine, /**< If the robot should intentionally leave the ball line*/
+  (bool)(false) fastKeeperIntercept, /**< Allow the higher lateral speed for a goalkeeper walking to an interception pose. */
 
   (Angle)(0_deg) targetDirection, /**< The target direction of the ball (only used if type is walkToBallAndKick or dribble). */
   (KickInfo::KickType)(KickInfo::rlKickDynamic) kickType, /**< The kick type (only used if type is walkToBallAndKick). */

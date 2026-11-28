@@ -68,7 +68,7 @@ std::unique_ptr<MotionPhase> WalkAtSpeedEngine::createPhase(const Pose2f& walkTa
 
   std::vector<Vector2f> translationPolygon;
   std::vector<Vector2f> translationPolygonNoCenter;
-  theWalkGenerator.getTranslationPolygon(isLeftPhase, stepTarget.rotation, lastPhase, walkSpeedScaled, stepTarget, translationPolygon, translationPolygonNoCenter, false, false, false);
+  theWalkGenerator.getTranslationPolygon(isLeftPhase, stepTarget.rotation, lastPhase, walkSpeedScaled, stepTarget, translationPolygon, translationPolygonNoCenter, false, false, false, false);
 
   Vector2f backRight(0.f, 0.f);
   Vector2f frontLeft(0.f, 0.f);

@@ -19,6 +19,7 @@
 #include "TestUtils.h"
 
 #include <QApplication>
+#include <cstdio>
 
 #ifdef MACOS
 #define TOLERANCE (3.f * simStepLength)
@@ -202,6 +203,15 @@ bool RoboCupCtrl::compile()
   }
   gameController.loadBallSpecification();
 
+  if(!is2D && application->resolveObject("RoboCup.keeperDrill", SimRobotCore3::compound))
+  {
+    drillKeeper = static_cast<SimRobotCore3::Body*>(application->resolveObject("RoboCup.robots.robot1", SimRobotCore3::body));
+    drillBall = static_cast<SimRobotCore3::Body*>(application->resolveObject("RoboCup.balls.ball", SimRobotCore3::body));
+    if(!drillKeeper || !drillBall)
+      return false;
+    gameController.automatic = bit(GameController::trueGameState);
+  }
+
   return true;
 }
 
@@ -351,7 +361,83 @@ void RoboCupCtrl::update()
   for(ControllerRobot* robot : robots)
     robot->update();
 
+  if(drillKeeper)
+    updateKeeperDrill();
+
   Time::addSimulatedTime(static_cast<int>(simStepLength + 0.5f));
+}
+
+void RoboCupCtrl::updateKeeperDrill()
+{
+  // World coordinates in metres. Team one defends the positive-x goal on MField.
+  struct Shot { float speed; float startY; float targetY; float lift; };
+  static constexpr Shot shots[] = {
+    {2.f, 0.9f, 0.9f, 0.f}, {2.f, -0.9f, -0.9f, 0.f},
+    {3.5f, 1.8f, 0.95f, 0.f}, {3.5f, -1.8f, -0.95f, 0.f},
+    {5.f, -0.8f, 1.05f, 0.f}, {5.f, 0.8f, -1.05f, 0.f},
+    {5.f, 1.05f, 1.05f, 0.f}, {5.f, -1.05f, -1.05f, 0.f},
+    {3.5f, 0.f, 0.8f, 1.2f}, {3.5f, 0.f, -0.8f, 1.2f},
+    {5.f, 1.5f, 0.f, 0.f}, {5.f, -1.5f, 0.f, 0.f},
+  };
+  // Stationary rebounds inside, 35 cm beyond, and 65 cm beyond the front of the goal area.
+  static constexpr float clearanceBallX[] = {6.3f, 5.675f, 5.375f};
+  constexpr unsigned numTrials = std::size(shots) + std::size(clearanceBallX);
+  if(drillShot == numTrials)
+    return;
+
+  constexpr float goalX = 6.975f;
+  constexpr float goalAreaFrontX = 6.025f;
+  constexpr float goalAreaHalfWidth = 1.975f;
+  constexpr float startX = 3.5f;
+  constexpr float ballRadius = 0.095f;
+  const bool clearance = drillShot >= std::size(shots);
+  const Shot shot = clearance ? Shot{} : shots[drillShot];
+  const float launchX = clearance ? clearanceBallX[drillShot - std::size(shots)] : startX;
+  const unsigned finishAt = keeperDrillLaunchTime + (clearance ? 9000 : 4200);
+
+  const unsigned previousTime = drillTime;
+  drillTime += static_cast<unsigned>(simStepLength + 0.5f);
+  if(previousTime < keeperDrillLaunchTime && drillTime >= keeperDrillLaunchTime)
+  {
+    const Vector3f position(launchX, shot.startY, ballRadius + 0.002f);
+    const Vector2f horizontal = Vector2f(goalX - launchX, shot.targetY - shot.startY).normalized(shot.speed);
+    const Vector3f velocity(horizontal.x(), horizontal.y(), shot.lift);
+    drillBall->move(position.data());
+    drillBall->resetDynamics();
+    drillBall->setVelocity(velocity.data());
+  }
+  else if(previousTime >= keeperDrillLaunchTime)
+  {
+    const float* ball = drillBall->getPosition();
+    const float* keeper = drillKeeper->getPosition();
+    drillGoal |= ball[0] > goalX + ballRadius && std::abs(ball[1]) < 1.25f - ballRadius && ball[2] < 1.6f - ballRadius;
+    const Vector2f outside(std::max({goalAreaFrontX - keeper[0], keeper[0] - goalX, 0.f}),
+                           std::max(0.f, std::abs(keeper[1]) - goalAreaHalfWidth));
+    drillMaxOutside = std::max(drillMaxOutside, outside.norm());
+    drillCleared |= clearance && drillContact && ball[0] < launchX - 1.f;
+    drillFall |= keeper[2] < 0.35f;
+    drillPeakSideSpeed = std::max(drillPeakSideSpeed, std::abs(drillKeeper->getVelocity()[1]));
+  }
+
+  if(drillTime >= finishAt)
+  {
+    if(clearance)
+      std::printf("KEEPER_CLEAR,%.2f,%d,%d,%.3f,%d\n", goalAreaFrontX - launchX, drillContact, drillCleared, drillMaxOutside, drillFall);
+    else
+      std::printf("KEEPER_SHOT,%u,%.1f,%.2f,%.1f,%d,%d,%d,%d,%.2f\n", drillShot + 1, shot.speed, shot.targetY, shot.lift,
+                  drillGoal, drillContact, drillMaxOutside > 0.f, drillFall, drillPeakSideSpeed);
+    if(++drillShot == numTrials)
+    {
+      std::puts("KEEPER_DRILL_DONE");
+      gameController.finished();
+    }
+    std::fflush(stdout);
+
+    SimulatedRobot::moveBall(Vector3f(3500.f, 0.f, 97.f), true);
+    drillTime = 0;
+    drillGoal = drillContact = drillCleared = drillFall = false;
+    drillMaxOutside = drillPeakSideSpeed = 0.f;
+  }
 }
 
 void RoboCupCtrl::collided(SimRobotCore3::Geometry&, SimRobotCore3::Geometry& geom2)
@@ -360,6 +446,8 @@ void RoboCupCtrl::collided(SimRobotCore3::Geometry&, SimRobotCore3::Geometry& ge
   if(!body)
     return;
   body = body->getRootBody();
+  if(body == drillKeeper && drillTime >= keeperDrillLaunchTime)
+    drillContact = true;
   controller->gameController.setLastBallContactRobot(body);
 }
 

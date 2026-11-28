@@ -183,37 +183,30 @@ Pose2f InterceptBallProvider::intercept(const MotionRequest& motionRequest, cons
 
 void InterceptBallProvider::clipPose(Pose2f& pose, bool isLeftPhase, const std::vector<Vector2f>& translationPolygon)
 {
-  // We use the first edge, so we now the actual max side speed
-  // Note that the polygon is already filtered, which means that the last point, which should normally have the same y-value as the first point
-  // could be filtered out and now might have a smaller y-value or even be negative.
-  const Vector2f& firstEdge = translationPolygon[0];
-
-  // Optimize for side step size
-  if(std::abs(pose.translation.y()) >= std::abs(firstEdge.y()))
+  // The acceleration limits can make the translation polygon asymmetric.
+  Rangef sideRange(0.f, 0.f);
+  for(const Vector2f& vertex : translationPolygon)
   {
-    const float sign = static_cast<float>(sgnPos(pose.translation.y()));
-    pose.translation.y() = firstEdge.y() * sign;
-    if(pose.translation.x() >= 0.f)
-      pose.translation.x() = std::min(firstEdge.x(), pose.translation.x());
-    else
-    {
-      ASSERT(translationPolygon.size() >= 4);
-      const Vector2f& lastEdge = translationPolygon[translationPolygon.size() - 1];
-      pose.translation.x() = std::max(lastEdge.x(), pose.translation.x());
-    }
+    sideRange.min = std::min(sideRange.min, vertex.y());
+    sideRange.max = std::max(sideRange.max, vertex.y());
   }
-  // Make sure step it inside polygon
+
+  sideRange.clamp(pose.translation.y());
+  if(isLeftPhase == (pose.translation.y() < 0.f))
+    Rangef(-maxSideStepWrongSwingSole, maxSideStepWrongSwingSole).clamp(pose.translation.y());
+
   if(!Geometry::isPointInsideConvexPolygon(translationPolygon.data(), static_cast<int>(translationPolygon.size()), pose.translation))
   {
-    ASSERT(std::abs(pose.translation.y()) <= std::abs(firstEdge.y()));
+    // Preserve the lateral step where possible. Move slightly inward so the
+    // horizontal line does not lie on the polygon border at the lateral limit.
     Vector2f intersectionPoint;
-    // 0.99f := coordinate is not allowed to be on the polygon edge
-    VERIFY(Geometry::getIntersectionOfLineAndConvexPolygon(translationPolygon, Geometry::Line(Vector2f(0.f, pose.translation.y() * 0.99f), Vector2f(pose.translation.x(), 0.f)), intersectionPoint, false));
-    pose.translation = intersectionPoint;
+    const Geometry::Line line(Vector2f(0.f, pose.translation.y() * 0.99f),
+                              Vector2f(static_cast<float>(sgnPos(pose.translation.x())), 0.f));
+    if(Geometry::getIntersectionOfLineAndConvexPolygon(translationPolygon, line, intersectionPoint, false))
+      pose.translation = intersectionPoint;
+    else
+      Geometry::clipPointToPolygonBorder(translationPolygon, pose.translation);
   }
-
-  if(isLeftPhase == (pose.translation.y() < 0.f))
-    pose.translation.y() = Rangef(-maxSideStepWrongSwingSole, maxSideStepWrongSwingSole).limit(pose.translation.y());
 }
 
 void InterceptBallProvider::clipPose(Pose2f& pose, bool isLeftPhase, const MotionPhase& lastPhase, const bool fastWalk, const bool maxPossibleStepSize)
@@ -221,7 +214,7 @@ void InterceptBallProvider::clipPose(Pose2f& pose, bool isLeftPhase, const Motio
   std::vector<Vector2f> translationPolygon;
   std::vector<Vector2f> translationPolygonNoCenter;
   // 0 Rotation, because we want full translation. Just ensure the rotation is later clipped
-  theWalkGenerator.getTranslationPolygon(isLeftPhase, 0, lastPhase, Pose2f(1.f, 1.f, 1.f), pose, translationPolygon, translationPolygonNoCenter, fastWalk, maxPossibleStepSize, false);
+  theWalkGenerator.getTranslationPolygon(isLeftPhase, 0, lastPhase, Pose2f(1.f, 1.f, 1.f), pose, translationPolygon, translationPolygonNoCenter, fastWalk, maxPossibleStepSize, false, false);
 
   clipPose(pose, isLeftPhase, translationPolygon);
 }

@@ -210,7 +210,8 @@ private:
   Rangea getMaxRotationToStepFactor(const bool isFastWalk, const Vector2f& stepRatio);
   Vector2f getStepSizeFactor(const Angle rotation, const bool isFastWalk, const Vector2f& walkSpeedRatio);
   void filterTranslationPolygon(std::vector<Vector2f>& polygonOut, std::vector<Vector2f>& polygonIn, const std::vector<Vector2f>& polygonOriginal);
-  void generateTranslationPolygon(std::vector<Vector2f>& polygon, const Vector2f& backRight, const Vector2f& frontLeft, const bool useMaxPossibleStepSize);
+  void generateTranslationPolygon(std::vector<Vector2f>& polygon, const Vector2f& backRight, const Vector2f& frontLeft,
+                                  const std::vector<Vector2f>& original);
 
   /**
    * Compile the model.
@@ -219,6 +220,8 @@ private:
 
   std::vector<Vector2f> translationPolygon; /**< The polygon that defines the max allowed translation for the step size. */
   std::vector<Vector2f> translationPolygonMaxPossible; /**< The polygon that defines the max allowed translation for the actual max limits for the step size. */
+  static constexpr float maxKeeperInterceptSideSpeed = 2000.f; /**< K1 lateral speed limit in mm/s for a goalkeeper interception. */
+  std::vector<Vector2f> translationPolygonKeeperIntercept; /**< The K1 polygon for lateral goalkeeper interceptions. */
 
   const std::string modelPath = std::string(File::getBHDir()) + "/Config/NeuralNets/Walk/";
 };

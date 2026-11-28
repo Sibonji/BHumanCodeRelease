@@ -15,12 +15,18 @@ option((SkillBehaviorControl) ClearBall,
             (KickInfo::KickType)(KickInfo::rlKickDynamic) kickType,
             (float)(std::numeric_limits<float>::max()) kickLength))
 {
-  // Should only be necessary when replaying logs
-  if(!theClearTarget.isValid)
+  // Should only be necessary when replaying logs.
+  if(!theSkillRequest.keepInOwnGoalArea && !theClearTarget.isValid)
   {
     ANNOTATION("ClearBall", "ClearTarget was invalid!");
     OUTPUT_ERROR("ClearTarget was invalid!");
     theClearTarget.update();
+  }
+
+  common_transition
+  {
+    if(theSkillRequest.keepInOwnGoalArea)
+      goto goalkeeperClearance;
   }
 
   initial_state(initial)
@@ -36,6 +42,35 @@ option((SkillBehaviorControl) ClearBall,
       GoToBallAndKick({.targetDirection = theClearTarget.kickAngle,
                        .kickType = theClearTarget.kickType,
                        .length = theClearTarget.kickLength});
+    }
+  }
+
+  state(goalkeeperClearance)
+  {
+    transition
+    {
+      if(!theSkillRequest.keepInOwnGoalArea)
+        goto initial;
+    }
+    action
+    {
+      theClearTarget.update();
+      if(theClearTarget.isValid)
+      {
+        const KickInfo::Kick& kick = theKickInfo[theClearTarget.kickType];
+        const Pose2f kickPose = Pose2f(theClearTarget.kickAngle, theFieldBall.positionRelative).rotate(kick.rotationOffset).translate(kick.ballOffset);
+        const Vector2f kickPosition = theRobotPose * kickPose.translation;
+        if(kickPosition.x() >= theFieldDimensions.xPosOwnGoalLine &&
+           theFieldDimensions.distanceToOwnGoalArea(kickPosition) <= theBehaviorParameters.goalkeeperClearMaxOutsideDistance)
+        {
+          GoToBallAndKick({.targetDirection = theClearTarget.kickAngle,
+                           .kickType = theClearTarget.kickType,
+                           .length = theClearTarget.kickLength});
+          return;
+        }
+      }
+      Stand();
+      LookActive({.withBall = true, .onlyOwnBall = true});
     }
   }
 

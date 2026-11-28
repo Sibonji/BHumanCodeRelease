@@ -34,6 +34,7 @@ MODULE(WalkToPoseEngine,
     (Angle) controlAheadAngle, /**< The angular part of the arc by which the target is shifted when turning around a circle. */
     (float) startTurningBeforeCircleDistance, /**< The distance to the tangent point below which the robot wants to walk on the arc. */
     (Rangef) targetInterpolationRange, /**< Target rotation is interpolated based on the distance to the target translation. */
+    (float) keeperInterceptLateralGain, /**< Scales the requested lateral step during a goalkeeper interception. */
   }),
 });
 
@@ -65,11 +66,13 @@ class WalkToPoseEngine : public WalkToPoseEngineBase
                                            const Pose2f& walkSpeed, bool isLeftPhase, bool keepTargetRotation,
                                            const MotionPhase& lastPhase, const bool isFastWalkAllowed,
                                            const std::optional<Vector2f>& targetOfInterest,
-                                           const SideWalkingRequest::SideWalkingRequest sideWalkingRequest, const bool useModTarget) const;
+                                           const SideWalkingRequest::SideWalkingRequest sideWalkingRequest, const bool useModTarget,
+                                           bool fastKeeperIntercept = false) const;
 
   Pose2f generateStep(const bool isLeftPhase, const MotionPhase& lastPhase, const Pose2f& walkSpeed,
                       const bool isFastWalk, const Pose2f& targetInSCS, const Pose2f& modTargetInSCS,
-                      const MotionRequest::ObstacleAvoidance& obstacleAvoidanceInSCS, const bool isObstacle) const;
+                      const MotionRequest::ObstacleAvoidance& obstacleAvoidanceInSCS, const bool isObstacle,
+                      bool fastKeeperIntercept) const;
 
 public:
   WalkToPoseEngine();

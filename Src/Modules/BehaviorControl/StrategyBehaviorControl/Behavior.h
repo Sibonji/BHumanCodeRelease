@@ -90,6 +90,12 @@ private:
    */
   SkillRequest execute(const Agent& agent, const Agents& otherAgents);
 
+  /** Whether the goalkeeper should defend the goal area while teammates play the ball. */
+  bool keepGoalkeeperInGoalArea(const Agent& agent, const std::vector<const Agent*>& otherAgents) const;
+
+  /** Keeps positioning and shot coverage targets inside the goalkeeper's own goal area. */
+  SkillRequest limitGoalkeeperMovement(const Agent& agent, SkillRequest request) const;
+
   /**
    * Selects a set play.
    * @tparam SetPlayType The type of set play that must be chosen from.

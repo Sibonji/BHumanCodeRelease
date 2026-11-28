@@ -54,4 +54,6 @@ STREAMABLE(SkillRequest,
   (Type)(none) skill, /**< The skill that shall run. */
   (Pose2f) target, /**< The target pose, object or direction (in field coordinates). */
   (int)(-1) passTarget, /**< The number of the passed-to player. */
+  (bool)(false) keepInOwnGoalArea, /**< Whether the goalkeeper should stay inside the goal area. */
+  (bool)(false) keeperIntercept, /**< Whether walking should prioritize lateral coverage of an incoming shot. */
 });

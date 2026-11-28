@@ -67,10 +67,12 @@ STREAMABLE(WalkGenerator,
    * @param fastWalk Is fast walk allowed? Meaning, more rotation with translation is allowed
    * @param useMaxPossibleStepSize Use the actual max allowed translation polygon. ONLY USE IN SPECIAL CASES!
    * @param useWalkSpeedScaling Use speed scaling based on distance
+   * @param requestFastKeeperIntercept Allow the higher lateral speed for a goalkeeper interception
+   * @return Whether the higher lateral speed was used for the polygon
    */
-  FUNCTION(void(const bool isLeftPhase, const float rotation, const MotionPhase& lastPhase, const Pose2f& walkSpeedRatio, const Pose2f& walkTarget,
+  FUNCTION(bool(const bool isLeftPhase, const float rotation, const MotionPhase& lastPhase, const Pose2f& walkSpeedRatio, const Pose2f& walkTarget,
                 std::vector<Vector2f>& translationPolygon, std::vector<Vector2f>& translationPolygonNoCenter, const bool fastWalk,
-                const bool useMaxPossibleStepSize, const bool useWalkSpeedScaling)) getTranslationPolygon;
+                const bool useMaxPossibleStepSize, const bool useWalkSpeedScaling, const bool requestFastKeeperIntercept)) getTranslationPolygon;
   /**
    * A function to get a translation polygon (like getTranslationPolygon),
    * but here all accelerations are ignored and the min and max translations are partially given.

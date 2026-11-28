@@ -60,6 +60,18 @@ protected:
 private:
   QList<SimRobot::Object*> views; /**< List of registered views */
   static constexpr float ballFriction = -0.35f; /**< The ball friction acceleration (2D only). */
+  static constexpr unsigned keeperDrillLaunchTime = 2500; /**< Time before each shot, in simulated milliseconds. */
+  void updateKeeperDrill();
+  SimRobotCore3::Body* drillKeeper = nullptr;
+  SimRobotCore3::Body* drillBall = nullptr;
+  unsigned drillTime = 0;
+  unsigned drillShot = 0;
+  bool drillGoal = false;
+  bool drillContact = false;
+  bool drillCleared = false;
+  bool drillFall = false;
+  float drillMaxOutside = 0.f;
+  float drillPeakSideSpeed = 0.f;
 
 public:
   RoboCupCtrl(SimRobot::Application& application);

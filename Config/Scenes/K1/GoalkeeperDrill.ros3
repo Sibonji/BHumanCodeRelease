@@ -1,0 +1,30 @@
+<Simulation>
+  <Include href="../Includes/K1/K1.rsi3"/>
+  <Include href="../Includes/BallFifa3.rsi3"/>
+  <Include href="../Includes/Field2026HSLM.rsi3"/>
+
+  <Scene name="RoboCup" controller="SimulatedRobot" stepLength="0.002" color="rgb(65%, 65%, 70%)">
+    <PointLight z="9m" intensity="8"/>
+    <Compound name="robots">
+      <Body ref="K1" name="robot1">
+        <Translation x="6.55m" z="537mm"/>
+        <Rotation z="180degree"/>
+        <Set name="TeamColor" value="blue"/>
+      </Body>
+      <Body ref="K1" name="robot2">
+        <Translation x="1.8m" y="3.5m" z="537mm"/>
+        <Rotation z="180degree"/>
+        <Set name="TeamColor" value="red"/>
+      </Body>
+    </Compound>
+    <Compound name="balls">
+      <Body ref="ball">
+        <Translation x="3.5m" z="97mm"/>
+      </Body>
+    </Compound>
+    <Compound ref="field"/>
+    <Compound name="keeperDrill"/>
+    <Compound name="location"><Compound name="MField"/></Compound>
+    <Compound ref="robot type"/>
+  </Scene>
+</Simulation>

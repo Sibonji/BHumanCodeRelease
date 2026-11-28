@@ -1,0 +1,12 @@
+# Ground-truth perception with the full K1 motion engine and physical ball.
+# Reset the scene to repeat the series. Use "dt on" to watch it at real-time speed.
+# KEEPER_SHOT CSV: shot, speed (m/s), aim y (m), lift (m/s), goal, keeper contact,
+# goalkeeper left the goal area, fall, peak lateral speed (m/s).
+# KEEPER_CLEAR CSV: ball distance beyond front line (m), contact, ball cleared
+# at least 1 m toward midfield, keeper's maximum distance outside the goal area (m), fall.
+call ../Includes/Fast
+robot robot2
+for Cognition set representation:SkillRequest skill = stand; target = { rotation = 0; translation = { x = 0; y = 0; }; }; passTarget = -1; keepInOwnGoalArea = false; keeperIntercept = false;
+robot robot1
+gc playing
+dt off
