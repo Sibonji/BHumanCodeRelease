@@ -136,3 +136,11 @@ if(MSVC)
 endif()
 
 source_group(TREE "${BHUMAN_ROOT_DIR}" FILES ${BHUMAN_SOURCES})
+
+if(BUILD_DESKTOP)
+  file(GLOB_RECURSE BHUMAN_MASTER_STRATEGY CONFIGURE_DEPENDS
+      "${BHUMAN_PREFIX}/opponents/bhuman-master/strategy/*.cpp"
+      "${BHUMAN_PREFIX}/opponents/bhuman-master/strategy/*.h")
+  target_sources(B-Human${TARGET_SUFFIX} PRIVATE ${BHUMAN_MASTER_STRATEGY})
+  source_group(TREE "${BHUMAN_PREFIX}/opponents" PREFIX "Opponents" FILES ${BHUMAN_MASTER_STRATEGY})
+endif()

@@ -7,7 +7,6 @@
  */
 
 #include "SkillBehaviorControl.h"
-#include "Platform/BHAssert.h"
 #include "Representations/Configuration/KickInfo.h"
 
 option((SkillBehaviorControl) ClearBall,
@@ -15,13 +14,8 @@ option((SkillBehaviorControl) ClearBall,
             (KickInfo::KickType)(KickInfo::rlKickDynamic) kickType,
             (float)(std::numeric_limits<float>::max()) kickLength))
 {
-  // Should only be necessary when replaying logs.
-  if(!theSkillRequest.keepInOwnGoalArea && !theClearTarget.isValid)
-  {
-    ANNOTATION("ClearBall", "ClearTarget was invalid!");
-    OUTPUT_ERROR("ClearTarget was invalid!");
-    theClearTarget.update();
-  }
+  // ClearTarget is computed lazily and there may be no legal clearance this frame.
+  theClearTarget.update();
 
   common_transition
   {
@@ -38,7 +32,12 @@ option((SkillBehaviorControl) ClearBall,
     }
     action
     {
-      ASSERT(theClearTarget.isValid);
+      if(!theClearTarget.isValid)
+      {
+        Stand();
+        LookActive({.withBall = true, .onlyOwnBall = true});
+        return;
+      }
       GoToBallAndKick({.targetDirection = theClearTarget.kickAngle,
                        .kickType = theClearTarget.kickType,
                        .length = theClearTarget.kickLength});
@@ -54,7 +53,6 @@ option((SkillBehaviorControl) ClearBall,
     }
     action
     {
-      theClearTarget.update();
       if(theClearTarget.isValid)
       {
         const KickInfo::Kick& kick = theKickInfo[theClearTarget.kickType];

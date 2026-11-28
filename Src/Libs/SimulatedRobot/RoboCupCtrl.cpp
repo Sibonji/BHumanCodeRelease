@@ -163,23 +163,27 @@ bool RoboCupCtrl::compile()
   SimRobot::Object* group = application->resolveObject("RoboCup.robots", is2D ? static_cast<int>(SimRobotCore2D::compound) : static_cast<int>(SimRobotCore3::compound));
 
   const Settings::RobotType robotType = getRobotType();
-  std::string robotName = TypeRegistry::getEnumName(robotType);
-  robotName[0] &= ~0x20;
-  robotName = "Simulated" + robotName;
+  std::string robotTypeName = TypeRegistry::getEnumName(robotType);
+  robotTypeName[0] &= ~0x20;
+  const std::string robotName = "Simulated" + robotTypeName;
+  const bool splitScenarios = scenarios[0] != scenarios[1];
   for(unsigned currentRobot = 0, count = application->getObjectChildCount(*group); currentRobot < count; ++currentRobot)
   {
     SimRobot::Object* robot = application->getObjectChild(*group, currentRobot);
     const QString& fullName = robot->getFullName();
     const bool firstTeam = SimulatedRobot::isFirstTeam(robot);
-    robots.push_back(new ControllerRobot(Settings(robotName,
-                                                  simStepLength * 0.001f,
-                                                  robotType,
-                                                  teamInfos[firstTeam ? 0 : 1].number,
-                                                  teamInfos[firstTeam ? 0 : 1].fieldPlayerColor,
-                                                  teamInfos[firstTeam ? 0 : 1].goalkeeperColor,
-                                                  SimulatedRobot::getNumber(robot) - (firstTeam ? 0 : SimulatedRobot::robotsPerTeam),
-                                                  location, scenarios[firstTeam ? 0 : 1],
-                                                  0),
+    const size_t team = firstTeam ? 0 : 1;
+    Settings settings(robotName, simStepLength * 0.001f, robotType,
+                      teamInfos[team].number, teamInfos[team].fieldPlayerColor, teamInfos[team].goalkeeperColor,
+                      SimulatedRobot::getNumber(robot) - (firstTeam ? 0 : SimulatedRobot::robotsPerTeam),
+                      location, scenarios[team], 0);
+    // Explicitly split matches may override the shared simulated robot profile per team.
+    if(splitScenarios && scenarios[team] != defaultScenario)
+    {
+      const std::string scenarioDir = std::string(File::getBHDir()) + "/Config/Scenarios/" + scenarios[team] + "/";
+      settings.searchPath.insert(settings.searchPath.begin(), {scenarioDir + robotTypeName + "/", scenarioDir});
+    }
+    robots.push_back(new ControllerRobot(settings,
                                          fullName.mid(fullName.lastIndexOf('.') + 1).toUtf8().constData(),
                                          static_cast<ConsoleRoboCupCtrl*>(this)));
   }
