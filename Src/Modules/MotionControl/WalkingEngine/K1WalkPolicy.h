@@ -25,7 +25,7 @@ public:
   /** speed is the B-Human body-frame request: translation in mm/s, rotation in rad/s. */
   void infer(NeuralNetworkONNX::CompiledNN& policy, const K1ParallelState& measured, const Pose2f& speed);
   void setKickTarget(const Motors& serial);
-  void writeRequest(const JointAngles& measured, const JointLimits& limits, bool kicking, float emaHistoryWeight, JointRequest& request);
+  void writeRequest(const JointAngles& measured, const JointLimits& limits, bool kicking, float emaHistoryWeight, JointRequest& request, bool sendParallel = false);
 
 private:
   std::array<size_t, 22> modelToMotor{}, motorToModel{};

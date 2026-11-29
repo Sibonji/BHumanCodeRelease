@@ -265,11 +265,33 @@ void WalkingEngine::update(WalkGenerator& walkGenerator)
   };
 
   if(parallelWalkEnabled)
-    walkGenerator.createPhaseAtVelocity = [this](const Pose2f& velocity, const MotionPhase& lastPhase)
+    walkGenerator.createPhaseAtVelocity = [this](const Pose2f& velocity, const MotionPhase& lastPhase, bool poseTracking)
     {
       const auto& limits = configuredParameters.fastWalkSpeed;
       Pose2f command = velocity;
-      Rangea(-limits.maxSpeed.rotation, limits.maxSpeed.rotation).clamp(command.rotation);
+      const Pose2f& positive = configuredParameters.minPositiveWalkCommand;
+      const Pose2f& negative = configuredParameters.minNegativeWalkCommand;
+      const auto minCommand = [](float value, float pos, float neg)
+      {
+        return std::copysign(std::max(std::abs(value), value > 0.f ? pos : neg), value);
+      };
+      if(poseTracking && !command.translation.isZero())
+      {
+        Eigen::Index axis;
+        command.translation.cwiseAbs().maxCoeff(&axis);
+        const float component = command.translation[axis];
+        command.translation *= minCommand(component, positive.translation[axis], negative.translation[axis]) / component;
+      }
+      // Direct velocity requests keep their calibrated floors on single-axis commands.
+      else if(command.rotation == 0_deg && command.translation.y() == 0.f && command.translation.x() != 0.f)
+        command.translation.x() = minCommand(command.translation.x(), positive.translation.x(), negative.translation.x());
+      else if(command.rotation == 0_deg && command.translation.x() == 0.f && command.translation.y() != 0.f)
+        command.translation.y() = minCommand(command.translation.y(), positive.translation.y(), negative.translation.y());
+      else if(command.translation.isZero() && command.rotation != 0_deg)
+        command.rotation = minCommand(command.rotation, positive.rotation, negative.rotation);
+      const Angle negativeYawLimit = configuredParameters.maxNegativeYawRate > 0_deg
+                                     ? configuredParameters.maxNegativeYawRate : limits.maxSpeed.rotation;
+      Rangea(-negativeYawLimit, limits.maxSpeed.rotation).clamp(command.rotation);
       Rangef(-limits.maxSpeedBackwards, limits.maxSpeed.translation.x()).clamp(command.translation.x());
       Rangef(-limits.maxSpeed.translation.y(), limits.maxSpeed.translation.y()).clamp(command.translation.y());
       return std::make_unique<WalkPhase>(*this, command, lastPhase);
@@ -1082,7 +1104,9 @@ void WalkPhase::calcJoints(const MotionRequest&, JointRequest& jointRequest, Pos
       getNextTargetRequest(nextTarget);
       firstPolicyFrame = false;
     }
-    engine.parallelWalk.writeRequest(engine.theJointAngles, engine.theJointLimits, wasKicking, engine.walkNeuronalNetworkParameters.emaHistoryWeight, jointRequest);
+    const bool sendParallel = SystemCall::getMode() == SystemCall::physicalRobot && engine.theJointSensorData.k1ParallelState.has_value();
+    engine.parallelWalk.writeRequest(engine.theJointAngles, engine.theJointLimits, wasKicking,
+                                     engine.walkNeuronalNetworkParameters.emaHistoryWeight, jointRequest, sendParallel);
     lastTarget.angles = jointRequest.angles; // serial, applied leg targets for the next kick observation
   }
   else

@@ -57,7 +57,6 @@ BoosterProvider::BoosterProvider()
   lowStateSubscriber.InitChannel();
   remoteControllerStateSubscriber.InitChannel();
   robotStatusSubscriber.InitChannel();
-  lowCmd.cmd_type(booster_interface::msg::SERIAL);
   lowCmd.motor_cmd(std::vector<booster_interface::msg::MotorCmd>(jointMapping.size()));
   systemSensorData.emergencyMode = true;
   connectedJoints = lowCmd.motor_cmd().size();
@@ -384,21 +383,40 @@ void BoosterProvider::finishFrame2()
   DEBUG_RESPONSE("module:BoosterProvider:segfault") *static_cast<volatile char*>(nullptr) = 0;
 
 #ifdef TARGET_ROBOT
+  const auto& parallelAnkles = theJointRequest.k1ParallelAnkles;
+  std::optional<K1ParallelState> parallelState;
+  if(isK1 && parallelAnkles && !systemSensorData.emergencyMode && !theJointRequest.isTorqueControl)
+  {
+    SYNC;
+    parallelState = jointSensorData.k1ParallelState;
+  }
+  lowCmd.cmd_type(parallelState ? booster_interface::msg::PARALLEL : booster_interface::msg::SERIAL);
+  const bool lostParallelFeedback = isK1 && parallelAnkles && !parallelState;
   ASSERT(lowCmd.motor_cmd().size() == jointMapping.size());
   FOREACH_ENUM(JointStiffnessMapping::Type, type)
     ASSERT(lowCmd.motor_cmd().size() <= theMotorParameters.controlParameters[type].size());
   for(size_t joint = 0; joint < lowCmd.motor_cmd().size(); ++joint)
   {
     booster_interface::msg::MotorCmd& motorCmd = lowCmd.motor_cmd()[joint];
-    const size_t index = jointMapping[joint];
+    const auto index = jointMapping[joint];
     ASSERT(index != Joints::numOfJoints);
-    if(systemSensorData.emergencyMode
+    if(systemSensorData.emergencyMode || lostParallelFeedback
        || theJointRequest.angles[index] == SensorData::off
        || theJointRequest.stiffnessData.stiffnesses[index] <= 0)
     {
-      motorCmd.q(jointSensorData.angles[index]);
+      motorCmd.q(parallelState ? parallelState->q[K1ParallelState::motor(index)] : static_cast<float>(jointSensorData.angles[index]));
       motorCmd.kp(0.f);
       motorCmd.kd(theMotorParameters.dDamping[index]);
+      motorCmd.tau(0.f);
+    }
+    else if(parallelState && (index == Joints::lAnklePitch || index == Joints::lAnkleRoll ||
+                              index == Joints::rAnklePitch || index == Joints::rAnkleRoll))
+    {
+      const size_t slot = index >= Joints::rAnklePitch ? 2 + index - Joints::rAnklePitch : index - Joints::lAnklePitch;
+      const float stiffness = Rangef::ZeroOneRange().limit(theJointRequest.stiffnessData.stiffnesses[index] * 0.01f);
+      motorCmd.q(parallelAnkles->q[slot]);
+      motorCmd.kp(stiffness * parallelAnkles->kp[slot]);
+      motorCmd.kd(stiffness * parallelAnkles->kd[slot]);
       motorCmd.tau(0.f);
     }
     else if(!theJointRequest.isTorqueControl || index == Joints::headYaw || index == Joints::headPitch)

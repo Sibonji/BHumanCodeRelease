@@ -216,6 +216,8 @@ void MotionEngine::update(JointRequest& jointRequest)
   MotionUtilities::copy(newJoints, jointRequest, static_cast<Joints::Joint>(0),
                         static_cast<Joints::Joint>(Joints::numOfJoints));
 
+  jointRequest.k1ParallelAnkles = newJoints.k1ParallelAnkles;
+
   // 6. some extra handling
   // Check and clip joint angles.
 #ifndef NDEBUG
