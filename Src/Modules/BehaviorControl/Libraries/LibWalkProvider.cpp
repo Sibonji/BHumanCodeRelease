@@ -196,6 +196,12 @@ void LibWalkProvider::calculateObstacles(const Pose2f& target, const Vector2f& t
         o.active = false;
     }
   }
+  if(theGameState.state == GameState::setupOwnKickOff)
+  {
+    const Vector2f centre = theRobotPose.inverse().translation;
+    if(centre.squaredNorm() < sqr(ballAvoidanceDistance))
+      addObstacle(centre, theBallSpecification.radius, ballAvoidanceMinRadius, ballAvoidanceMaxRadius, ballAvoidanceDistance);
+  }
   // the penalty area obstacles are added after the rough check, so that they can't be deactivated
   if(theIllegalAreas.illegal & bit(IllegalAreas::ownPenaltyArea))
   {

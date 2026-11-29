@@ -37,6 +37,40 @@ option((SkillBehaviorControl) GoToBallWaitAndKick,
     return Pose2f(angleBallToTarget - theRobotPose.rotation, theRobotPose.inverse() * (theFieldBall.recentBallPositionOnField() - kickBallOffset));
   };
 
+  common_transition
+  {
+    if(theGameState.state == GameState::ownCornerKick || theGameState.state == GameState::ownKickIn)
+      goto playFromTouchline;
+  }
+
+  state(playFromTouchline)
+  {
+    transition
+    {
+      if(theGameState.state != GameState::ownCornerKick && theGameState.state != GameState::ownKickIn)
+        goto notAtBall;
+    }
+    action
+    {
+      // Aiming at the goal centre from a corner points along the goal line;
+      // the generic 500 mm waiting pose then lies beyond the touchline. Let
+      // the ball/kick controller do the approach and alignment for a cross.
+      const Vector2f ball = theFieldBall.recentBallPositionOnField();
+      Vector2f target(theGameState.isCornerKick() ? theFieldDimensions.xPosOpponentPenaltyArea :
+                      std::min(ball.x() + 2500.f, theFieldDimensions.xPosOpponentPenaltyArea), 0.f);
+      for(const auto& teammate : theGlobalTeammatesModel.teammates)
+        if(teammate.playerNumber == theSkillRequest.passTarget)
+        {
+          target = teammate.pose.translation;
+          theFieldDimensions.clipToField(target, 1000.f);
+          break;
+        }
+      GoToBallAndKick({.targetDirection = Angle::normalize((target - ball).angle() - theRobotPose.rotation),
+                       .kickType = KickInfo::rlKickDynamic,
+                       .length = (target - ball).norm()});
+    }
+  }
+
   initial_state(notAtBall)
   {
     transition

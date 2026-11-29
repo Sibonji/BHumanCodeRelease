@@ -67,6 +67,9 @@ private:
   void updateKeeperDrill();
   SimRobotCore3::Body* drillKeeper = nullptr;
   SimRobotCore3::Body* drillBall = nullptr;
+  float drillHomePosition[3]{}; /**< World pose from the scene, before the first physics step. */
+  float drillHomeRotation[3][3]{};
+  unsigned drillSeriesOffsetMs = 0; /**< Cumulative time across internal scene resets, for telemetry. */
   unsigned drillTime = 0;
   unsigned drillShot = 0;
   bool drillGoal = false;

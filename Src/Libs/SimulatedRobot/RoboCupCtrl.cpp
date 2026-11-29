@@ -19,6 +19,10 @@
 #include "TestUtils.h"
 
 #include <QApplication>
+#include <MainWindow.h>
+#include <QTimer>
+#include <QVariantMap>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <iomanip>
@@ -31,6 +35,10 @@
 
 RoboCupCtrl* RoboCupCtrl::controller = nullptr;
 SimRobot::Application* RoboCupCtrl::application = nullptr;
+
+// A scene reset unloads this controller. Carry only the trial number and log clock
+// through Qt, never the robot, physics, ball model or policy state.
+static constexpr char keeperContinuation[] = "bhumanKeeperDrillContinuation";
 
 RoboCupCtrl::RoboCupCtrl(SimRobot::Application& application)
   : gameController()
@@ -205,12 +213,19 @@ bool RoboCupCtrl::compile()
   }
   gameController.loadBallSpecification();
 
+  const QVariantMap continuation = qApp->property(keeperContinuation).toMap();
+  qApp->setProperty(keeperContinuation, QVariant()); // one-shot: a manual reset starts at shot 1
   if(!is2D && application->resolveObject("RoboCup.keeperDrill", SimRobotCore3::compound))
   {
     drillKeeper = static_cast<SimRobotCore3::Body*>(application->resolveObject("RoboCup.robots.robot1", SimRobotCore3::body));
     drillBall = static_cast<SimRobotCore3::Body*>(application->resolveObject("RoboCup.balls.ball", SimRobotCore3::body));
-    if(!drillKeeper || !drillBall)
+    if(!drillKeeper || !drillBall || !drillKeeper->getPose(drillHomePosition, drillHomeRotation))
       return false;
+    if(application->isSimResetting() && continuation.value("scene").toString() == application->getFilePath())
+    {
+      drillShot = continuation.value("trial").toUInt();
+      drillSeriesOffsetMs = continuation.value("elapsed").toUInt();
+    }
     gameController.automatic = bit(GameController::trueGameState);
   }
 
@@ -400,16 +415,17 @@ void RoboCupCtrl::initSpeedTelemetry()
       speedTelemetryIntervalMs = static_cast<unsigned>(parsed);
   }
 
-  speedTelemetryFile.open(logPath, std::ios::out | std::ios::trunc);
+  speedTelemetryFile.open(logPath, std::ios::out | (drillSeriesOffsetMs ? std::ios::app : std::ios::trunc));
   if(!speedTelemetryFile.is_open())
   {
     std::fprintf(stderr, "Failed to open BH_SPEED_LOG_PATH: %s\n", logPath.c_str());
     return;
   }
 
-  speedTelemetryFile << "time_ms,robot,team,number,x_mm,y_mm,z_mm,rot_rad,"
-                        "vx_phys_mm_s,vy_phys_mm_s,speed_phys_mm_s,"
-                        "vx_fd_mm_s,vy_fd_mm_s,speed_fd_mm_s,upright\n";
+  if(speedTelemetryFile.tellp() == std::streampos(0))
+    speedTelemetryFile << "time_ms,robot,team,number,x_mm,y_mm,z_mm,rot_rad,"
+                          "vx_phys_mm_s,vy_phys_mm_s,speed_phys_mm_s,"
+                          "vx_fd_mm_s,vy_fd_mm_s,speed_fd_mm_s,upright\n";
   speedTelemetryFile << std::fixed << std::setprecision(2);
   speedTelemetryFile.flush();
 }
@@ -451,7 +467,7 @@ void RoboCupCtrl::updateSpeedTelemetry()
     }
     lastTelemetrySamples[robot] = {pose, nowMs};
 
-    speedTelemetryFile << elapsedMs << ','
+    speedTelemetryFile << drillSeriesOffsetMs + elapsedMs << ','
                        << robot->getName() << ','
                        << (simRobot->isFirstTeam() ? 1 : 2) << ','
                        << simRobot->getPlayerNumber() << ','
@@ -502,6 +518,17 @@ void RoboCupCtrl::updateKeeperDrill()
   drillTime += static_cast<unsigned>(simStepLength + 0.5f);
   if(previousTime < keeperDrillLaunchTime && drillTime >= keeperDrillLaunchTime)
   {
+    // The fresh robot had the same 2.5 s to settle, but its gait can drift during
+    // that time. Restore the scene pose and zero all body/joint velocities BEFORE
+    // releasing the ball. Log the pose read back from physics, not the requested pose.
+    drillKeeper->move(drillHomePosition, drillHomeRotation);
+    drillKeeper->resetDynamics();
+    float p[3], r[3][3];
+    VERIFY(drillKeeper->getPose(p, r));
+    const float* v = drillKeeper->getVelocity();
+    std::printf("KEEPER_START,%u,%.6f,%.6f,%.6f,%.4f,%.6f,%.6f,%.6f,%.6f\n", drillShot + 1,
+                p[0], p[1], p[2], std::atan2(r[0][1], r[0][0]) * 180.f / Constants::pi, v[0], v[1], v[2], r[2][2]);
+    std::fflush(stdout);
     const Vector3f position(launchX, shot.startY, ballRadius + 0.002f);
     const Vector2f horizontal = Vector2f(goalX - launchX, shot.targetY - shot.startY).normalized(shot.speed);
     const Vector3f velocity(horizontal.x(), horizontal.y(), shot.lift);
@@ -536,10 +563,15 @@ void RoboCupCtrl::updateKeeperDrill()
     }
     std::fflush(stdout);
 
-    SimulatedRobot::moveBall(Vector3f(3500.f, 0.f, 97.f), true);
-    drillTime = 0;
-    drillGoal = drillContact = drillCleared = drillFall = false;
-    drillMaxOutside = drillPeakSideSpeed = 0.f;
+    // Advance only after the result was recorded. Recreate the scene between
+    // attempts (including clearances), exactly as for the very first shot.
+    if(drillShot < numTrials)
+    {
+      qApp->setProperty(keeperContinuation, QVariantMap{{"scene", application->getFilePath()},
+                                                        {"trial", drillShot}, {"elapsed", drillSeriesOffsetMs + drillTime}});
+      QTimer::singleShot(0, static_cast<MainWindow*>(application), SLOT(simReset()));
+      drillKeeper = nullptr; // No more scoring/collisions while Qt dispatches the reset.
+    }
   }
 }
 

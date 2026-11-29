@@ -40,6 +40,10 @@ SkillRequest PlayBall::execute(const Agent& self, const Agents& teammates)
 
 SkillRequest PlayBall::smashOrPass(const Agent& self, const Agents& teammates)
 {
+  // A goal kick must not wait for a receiver or for the generic free-kick waiting pose.
+  if(theGameState.state == GameState::ownGoalKick)
+    return SkillRequest::Builder::clear();
+
   SmashOrPassInfo info = getSmashOrPassInfo(self, teammates);
   if(theGameState.isFreeKick())
   {

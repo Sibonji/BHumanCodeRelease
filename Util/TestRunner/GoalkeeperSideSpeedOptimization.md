@@ -1,6 +1,24 @@
 # Booster K1 Goalkeeper Sideways Speed Optimization (`GoalkeeperDrill.ros3`)
 
-## Summary
+## Актуальный тест: одинаковый старт каждой попытки
+
+**Выбранный лимит для K1: `maxKeeperInterceptSideSpeed = 2000;` (2,0 м/с).** В трёх полных сериях у 2,0 и 1,6 м/с было по 24 подтверждённых сейва на 36 ударов, ноль падений и ноль легальных выносов на метр. При 2,0 м/с было меньше эпизодов с выходом из площади ворот: 5 против 7. Измеренный пик боковой скорости корпуса при лимите 2,0 — 1,33 м/с. Это выбор по результатам данного упражнения.
+
+`GoalkeeperDrill.ros3` перезагружает сцену между всеми 12 ударами и 3 выносами. Следующий эпизод не наследует положение суставов, инерцию, локализацию или историю действий ONNX. После 2,5 с подготовки вратарь выставляется в исходную позу из сцены; скорости обнуляются до ввода мяча. `KEEPER_START` записывает **прочитанные из физики** номер попытки, координаты в метрах, курс в градусах, три компоненты скорости и вертикальность корпуса. Ручной Reset в ходе попытки начинает новую серию с первого удара.
+
+Для запуска с окном и записи обоих логов **на ноутбуке bulat**:
+
+```bash
+cd ~/projects/Starkit/BHumanCodeRelease
+stamp=$(date +%Y%m%d-%H%M%S)
+BH_SPEED_LOG_PATH="$PWD/gk-manual-$stamp.csv" ./Build/Linux/SimRobot/Develop/SimRobot Config/Scenes/K1/GoalkeeperDrill.ros3 | tee "gk-manual-$stamp.log"
+```
+
+Полная серия заканчивается строкой `KEEPER_DRILL_DONE`; должно быть 15 строк `KEEPER_START`, 12 `KEEPER_SHOT` и 3 `KEEPER_CLEAR`. Для сейва у строки удара должны быть `contact=1` и `goal=0`. CSV телеметрии сохраняет общий ход времени серии, несмотря на перезагрузки сцен. Результаты нового подбора на ноутбуке записываются в `GoalkeeperDrill-home-0qRXMM/` в корне проекта: `REPORT.md`, `series.csv`, журналы отдельных скоростей в `episodes/` и независимый `manual-verification.log`.
+
+**Архив ниже:** числа и `1.7 m/s` в разделах 1–4 относятся к прежнему тесту **без возврата вратаря**. Они не входят в новый рейтинг.
+
+## Historical summary (before per-attempt reset)
 
 - **Optimal Commanded Sideways Interception Speed (`maxKeeperInterceptSideSpeed`):** **`1.7 m/s` (`1700 mm/s`)**
 - **Algorithm Convergence:** Found in **8 iterations** (saving ~58% vs 19 exhaustive `0.1 m/s` evaluations over `[0.2, 2.0] m/s`) at exact **`0.1 m/s`** resolution using [`optimize_gk_side_speed.py`](optimize_gk_side_speed.py).

@@ -1,5 +1,7 @@
 # Ground-truth perception with the full K1 motion engine and physical ball.
-# Reset the scene to repeat the series. Use "dt on" to watch it at real-time speed.
+# Each attempt starts with a fresh scene, robot and ONNX history. The keeper is
+# placed at the scene's home pose at ball release. Manual reset restarts the series.
+# KEEPER_START CSV: attempt (1..15), world x/y/z (m), yaw (deg), vx/vy/vz (m/s), upZ.
 # KEEPER_SHOT CSV: shot, speed (m/s), aim y (m), lift (m/s), goal, keeper contact,
 # goalkeeper left the goal area, fall, peak lateral speed (m/s).
 # KEEPER_CLEAR CSV: ball distance beyond front line (m), contact, ball cleared

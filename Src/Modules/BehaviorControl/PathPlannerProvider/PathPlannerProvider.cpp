@@ -269,8 +269,10 @@ void PathPlannerProvider::createNodes(const Pose2f& target, bool excludeOwnPenal
   for(const auto& obstacle : theObstacleModel.obstacles)
     addObstacle(theRobotPose * obstacle.center, getRadius(obstacle.type));
 
-  // Add ball in playing if it is not the target
-  if(!ignoreBall && theGameState.isPlaying())
+  // The centre mark is known even if the head is not tracking the ball in READY.
+  if(theGameState.state == GameState::setupOwnKickOff)
+    addObstacle(Vector2f::Zero(), ballDistance + theBallSpecification.radius);
+  else if(!ignoreBall && theGameState.isPlaying())
   {
     const Vector2f& ballPosition = theStrategyStatus.role == ActiveRole::toRole(ActiveRole::playBall) ? theFieldBall.recentBallEndPositionOnField() : theFieldBall.recentBallPositionOnField();
     if(theGameState.isFreeKick() && !theGameState.isForOwnTeam())

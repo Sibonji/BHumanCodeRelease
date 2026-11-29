@@ -904,11 +904,44 @@ SkillRequest Behavior::execute(const Agent& agent, const Agents& otherAgents)
     return Pose2f(rotation, translation);
   };
   if(theGameState.isReady())
+  {
+    // With no outfielder the keeper must already be within kicking distance at the whistle.
+    if(theGameState.state == GameState::setupOwnKickOff && agent.isGoalkeeper && !keepGoalkeeperInGoalArea(agent, otherAgents))
+      return SkillRequest::Builder::walkTo(Pose2f(0.f, -850.f, 0.f));
     return SkillRequest::Builder::walkTo(getTargetPoseRotatedToBall());
+  }
   else if(theGameState.isSet())
     return SkillRequest::Builder::stand();
 
   hasTeam = !otherAgents.empty();
+
+  if(agent.isGoalkeeper && agent.role == ActiveRole::toRole(ActiveRole::playBall) &&
+     (theGameState.state == GameState::ownKickIn || theGameState.state == GameState::ownGoalKick) &&
+     !(theFieldBall.ballWasSeen(theBehaviorParameters.ballLostThreshold) && theFieldBall.ballPositionConsistentWithGameState))
+  {
+    const bool goal = theGameState.isGoalKick();
+    // The GC does not send placement coordinates. Scan both legal sides, rather
+    // than waiting forever for a teammate's first local observation.
+    const float x = goal ? theFieldDimensions.xPosOwnGoalArea : theFieldDimensions.xPosHalfwayLine;
+    const float y = goal ? theFieldDimensions.yPosLeftGoalArea : theFieldDimensions.yPosLeftTouchline;
+    if(!goal && std::abs(agent.pose.translation.x() - x) > 1100.f)
+      return SkillRequest::Builder::walkTo(Pose2f(0.f, x, 0.f));
+    const bool left = (theFrameInfo.getTimeSince(theGameState.timeWhenStateStarted) / 3500) % 2 == 0;
+    return SkillRequest::Builder::observe(Vector2f(x, left ? y : -y));
+  }
+
+  if(theGameState.state == GameState::ownCornerKick && agent.isGoalkeeper && agent.role == ActiveRole::toRole(ActiveRole::playBall) &&
+     !(theFieldBall.ballWasSeen(theBehaviorParameters.ballLostThreshold) && theFieldBall.ballPositionConsistentWithGameState))
+  {
+    // A lone keeper cannot see the attacking corner from the opposite goal.
+    // GC announces a corner but not its side. Get within visual range of both
+    // legal placements, then look at each one until a real ball is acquired.
+    if(agent.pose.translation.x() < theFieldDimensions.xPosOpponentPenaltyArea - 500.f)
+      return SkillRequest::Builder::walkTo(Pose2f(0.f, theFieldDimensions.xPosOpponentPenaltyMark, 0.f));
+    const bool left = (theFrameInfo.getTimeSince(theGameState.timeWhenStateStarted) / 4000) % 2 == 0;
+    return SkillRequest::Builder::observe(Vector2f(theFieldDimensions.xPosOpponentGoalLine,
+                                                   left ? theFieldDimensions.yPosLeftTouchline : theFieldDimensions.yPosRightTouchline));
+  }
 
   const int ballSearchThreshold = !hasTeam ? theBehaviorParameters.ballSearchThresholdNoTeam : theBehaviorParameters.ballSearchThresholdTeam;
   if(!theTeamBallModel.isValid && theFrameInfo.getTimeSince(agent.timeWhenBallLastSeen) > ballSearchThreshold && theBallSearchParticles.anyParticlesInRegion(agent))
@@ -1030,8 +1063,34 @@ const Agent* Behavior::determineActiveAgent(Agent& self, SetPlay::Type& setPlay,
 
   const bool isOpponentFreeKick = theGameState.isFreeKick() && theGameState.isForOpponentTeam();
   const bool isOwnGoalKick = isOwnGoalKickActive();
-  const bool hasActiveGoalkeeper = self.isGoalkeeper ||
-                                   std::any_of(otherAgents.begin(), otherAgents.end(), [](const Agent* agent) {return agent->isGoalkeeper; });
+  if(self.isGoalkeeper && (isOwnGoalKick ||
+      ((theGameState.state == GameState::ownCornerKick || theGameState.state == GameState::ownKickIn ||
+        theGameState.state == GameState::ownKickOff) && !keepGoalkeeperInGoalArea(self, otherAgents))))
+  {
+    // Nobody else can take this restart. Assign the taker before looking for
+    // the ball; the normal goalkeeper role otherwise searches at its own goal.
+    if(assign)
+      self.nextRole = ActiveRole::toRole(ActiveRole::playBall);
+    return &self;
+  }
+  // A GC roster slot can stay active after the physical keeper disappears. Its
+  // placeholder has no team-message timestamp. Give a present keeper a head
+  // start while the first packet arrives, but do not reserve a restart forever.
+  bool reserveGoalKickForKeeper = self.isGoalkeeper;
+  if(isOwnGoalKick && !reserveGoalKickForKeeper)
+  {
+    const int keeper = theGameState.ownTeam.goalkeeperNumber;
+    constexpr int keeperGracePeriod = 6000; // ms after the restart is released
+    constexpr int keeperMessageTimeout = 10000; // tolerate sparse team messages
+    if(keeper >= Settings::lowestValidPlayerNumber && keeper <= Settings::highestValidPlayerNumber &&
+       theGameState.ownTeam.playerStates[keeper - Settings::lowestValidPlayerNumber] == GameState::active)
+      reserveGoalKickForKeeper = theGameState.stopped || theFrameInfo.getTimeSince(theGameState.timeWhenStateStarted) < keeperGracePeriod ||
+                                 std::any_of(otherAgents.begin(), otherAgents.end(), [&](const Agent* agent)
+                                 {
+                                   return agent->number == keeper && agent->timestamp != 0 &&
+                                          theFrameInfo.getTimeSince(agent->timestamp) < keeperMessageTimeout;
+                                 });
+  }
 
   std::array<bool, Tactic::Position::numOfTypes> intendedStrikerMap{ false };
   bool wasIntendedStrikerDefined = false;
@@ -1130,7 +1189,7 @@ const Agent* Behavior::determineActiveAgent(Agent& self, SetPlay::Type& setPlay,
       return false;
 
     // On an own goal kick, an active goalkeeper is obligated to kick the ball; otherwise teammates compete normally.
-    if(isOwnGoalKick && hasActiveGoalkeeper && !agent.isGoalkeeper)
+    if(isOwnGoalKick && (agent.isGoalkeeper != reserveGoalKickForKeeper || agent.timestamp == 0))
       return false;
 
     // This checks for the ball age when the message was sent.

@@ -126,9 +126,9 @@ void SkillBehaviorControl::executeRequest()
       timeWhenAnnouncedEmptySkillRequest = theFrameInfo.time;
     }
   }
-  else if(theSkillRequest.skill == SkillRequest::clear && theSkillRequest.keepInOwnGoalArea)
+  else if(theSkillRequest.skill == SkillRequest::clear && (theSkillRequest.keepInOwnGoalArea || theGameState.state == GameState::ownGoalKick))
   {
-    // The team's field players can duel or dribble. The goalkeeper only clears.
+    // The constrained goalkeeper and the elected goal-kick taker only clear.
     ClearBall();
   }
   else if(theSkillRequest.skill == SkillRequest::shoot ||

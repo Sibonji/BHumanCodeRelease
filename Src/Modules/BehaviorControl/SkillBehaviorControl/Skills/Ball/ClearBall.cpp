@@ -15,8 +15,9 @@ option((SkillBehaviorControl) ClearBall,
             (KickInfo::KickType)(KickInfo::rlKickDynamic) kickType,
             (float)(std::numeric_limits<float>::max()) kickLength))
 {
-  // Should only be necessary when replaying logs.
-  if(!theSkillRequest.keepInOwnGoalArea && !theClearTarget.isValid)
+  const bool ownGoalKick = theGameState.state == GameState::ownGoalKick;
+  // Normal clearances use a rated target. The goal kick has its own upfield outlet.
+  if(!ownGoalKick && !theSkillRequest.keepInOwnGoalArea && !theClearTarget.isValid)
   {
     ANNOTATION("ClearBall", "ClearTarget was invalid!");
     OUTPUT_ERROR("ClearTarget was invalid!");
@@ -25,6 +26,8 @@ option((SkillBehaviorControl) ClearBall,
 
   common_transition
   {
+    if(ownGoalKick)
+      goto takeGoalKick;
     if(theSkillRequest.keepInOwnGoalArea)
       goto goalkeeperClearance;
   }
@@ -42,6 +45,34 @@ option((SkillBehaviorControl) ClearBall,
       GoToBallAndKick({.targetDirection = theClearTarget.kickAngle,
                        .kickType = theClearTarget.kickType,
                        .length = theClearTarget.kickLength});
+    }
+  }
+
+  state(takeGoalKick)
+  {
+    transition
+    {
+      if(!ownGoalKick)
+        goto initial;
+    }
+    action
+    {
+      if(theGameState.stopped)
+      {
+        Stand();
+        LookActive({.withBall = true});
+      }
+      else
+      {
+        // Aim up the same flank, well inside the touchline, rather than directly at goal.
+        // This works for the keeper and for a substitute taker even without a pass target.
+        const Vector2f ball = theFieldBall.recentBallPositionOnField();
+        const Vector2f outlet(theFieldDimensions.xPosHalfwayLine,
+                              0.6f * (ball.y() >= 0.f ? theFieldDimensions.yPosLeftTouchline : theFieldDimensions.yPosRightTouchline));
+        GoToBallAndKick({.targetDirection = Angle::normalize((outlet - ball).angle() - theRobotPose.rotation),
+                         .kickType = KickInfo::rlKickDynamic,
+                         .length = (outlet - ball).norm()});
+      }
     }
   }
 

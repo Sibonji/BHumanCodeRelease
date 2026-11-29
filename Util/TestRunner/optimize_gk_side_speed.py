@@ -11,6 +11,8 @@ import math
 from pathlib import Path
 import re
 import signal
+import selectors
+import os
 import subprocess
 import sys
 import tempfile
@@ -49,6 +51,29 @@ class ClearResult:
 
 
 @dataclass
+class StartPose:
+  attempt: int
+  x: float
+  y: float
+  z: float
+  yaw_deg: float
+  vx: float
+  vy: float
+  vz: float
+  up_z: float
+
+
+def check_start_pose(pose: StartPose, previous: list[StartPose]) -> None:
+  reference = previous[0] if previous else pose
+  if (pose.attempt != len(previous) + 1 or
+      not all(math.isfinite(v) for v in asdict(pose).values()) or
+      math.dist((pose.x, pose.y, pose.z), (reference.x, reference.y, reference.z)) > 0.001 or
+      abs(math.remainder(pose.yaw_deg - reference.yaw_deg, 360.0)) > 0.1 or
+      math.hypot(pose.vx, pose.vy, pose.vz) > 0.001 or pose.up_z < 0.9999):
+    raise RuntimeError(f"Inconsistent goalkeeper start: {pose} (reference: {reference})")
+
+
+@dataclass
 class TelemetrySummary:
   samples: int
   max_side_mps: float
@@ -64,6 +89,7 @@ class TrialResult:
   cmd_speed_mps: float
   cmd_speed_mm_s: int
   elapsed_s: float
+  starts: list[StartPose]
   shots: list[ShotResult]
   clears: list[ClearResult]
   telemetry: TelemetrySummary
@@ -132,6 +158,8 @@ def parse_telemetry_csv(csv_path: Path) -> TelemetrySummary:
   with csv_path.open(newline="", encoding="utf-8") as f:
     reader = csv.DictReader(f)
     for row in reader:
+      if row['robot'] != 'robot1':
+        continue
       rot = float(row["rot_rad"])
       vx = float(row["vx_phys_mm_s"])
       vy = float(row["vy_phys_mm_s"])
@@ -189,11 +217,12 @@ def run_drill_once(
   if csv_path.exists():
     csv_path.unlink()
 
-  env = dict(**__import__("os").environ)
+  env = os.environ.copy()
   env["BH_SPEED_LOG_PATH"] = str(csv_path)
 
   shots: list[ShotResult] = []
   clears: list[ClearResult] = []
+  starts: list[StartPose] = []
   done = False
   t0 = time.monotonic()
 
@@ -203,68 +232,63 @@ def run_drill_once(
       env=env,
       stdout=subprocess.PIPE,
       stderr=subprocess.STDOUT,
-      text=True,
-      bufsize=1,
+      bufsize=0,
       start_new_session=True,
   )
   try:
     assert proc.stdout is not None
-    while True:
-      if time.monotonic() - t0 > timeout_s:
-        raise TimeoutError(f"SimRobot timed out after {timeout_s}s at {cmd_speed_mps:.1f} m/s")
-      line = proc.stdout.readline()
-      if not line:
-        if proc.poll() is not None:
+    pending = b''
+    with selectors.DefaultSelector() as selector:
+      selector.register(proc.stdout, selectors.EVENT_READ)
+      while not done:
+        if b'\n' not in pending:
+          remaining = timeout_s - (time.monotonic() - t0)
+          if remaining <= 0 or not selector.select(remaining):
+            raise TimeoutError(f"SimRobot timed out after {timeout_s}s at {cmd_speed_mps:.1f} m/s")
+          block = os.read(proc.stdout.fileno(), 65536)
+          if not block:
+            break
+          pending += block
+          continue
+        line, pending = pending.split(b'\n', 1)
+        s = line.decode(errors='replace').strip()
+        if s.startswith('KEEPER_START,'):
+          fields = s.split(',')
+          start = StartPose(int(fields[1]), *map(float, fields[2:]))
+          check_start_pose(start, starts)
+          starts.append(start)
+        elif s.startswith('KEEPER_SHOT,'):
+          p = s.split(',')
+          if int(p[1]) != len(shots) + 1 or len(starts) != len(shots) + 1:
+            raise RuntimeError(f'Shot out of sequence: {s}')
+          shots.append(ShotResult(int(p[1]), *map(float, p[2:5]), *map(int, p[5:9]), float(p[9])))
+        elif s.startswith('KEEPER_CLEAR,'):
+          p = s.split(',')
+          if len(shots) != 12 or len(starts) != 13 + len(clears):
+            raise RuntimeError(f'Clearance out of sequence: {s}')
+          clears.append(ClearResult(float(p[1]), int(p[2]), int(p[3]), float(p[4]), int(p[5])))
+        elif s == 'KEEPER_DRILL_DONE':
+          done = True
           break
-        continue
-      s = line.strip()
-      if s.startswith("KEEPER_SHOT,"):
-        parts = s.split(",")
-        shots.append(
-            ShotResult(
-                shot=int(parts[1]),
-                speed_mps=float(parts[2]),
-                aim_y_m=float(parts[3]),
-                lift_mps=float(parts[4]),
-                goal=int(parts[5]),
-                contact=int(parts[6]),
-                left_goal_area=int(parts[7]),
-                fall=int(parts[8]),
-                peak_lat_mps=float(parts[9]),
-            )
-        )
-      elif s.startswith("KEEPER_CLEAR,"):
-        parts = s.split(",")
-        clears.append(
-            ClearResult(
-                beyond_front_m=float(parts[1]),
-                contact=int(parts[2]),
-                cleared_1m=int(parts[3]),
-                max_outside_m=float(parts[4]),
-                fall=int(parts[5]),
-            )
-        )
-      elif s == "KEEPER_DRILL_DONE":
-        done = True
-        break
   finally:
     if proc.poll() is None:
       try:
-        __import__("os").killpg(proc.pid, signal.SIGTERM)
+        os.killpg(proc.pid, signal.SIGTERM)
         proc.wait(timeout=5)
       except Exception:
         try:
-          __import__("os").killpg(proc.pid, signal.SIGKILL)
+          os.killpg(proc.pid, signal.SIGKILL)
+          proc.wait()
         except Exception:
           pass
     if proc.stdout is not None:
       proc.stdout.close()
 
   elapsed_s = time.monotonic() - t0
-  if not done or len(shots) != 12 or len(clears) != 3:
+  if not done or len(starts) != 15 or len(shots) != 12 or len(clears) != 3:
     raise RuntimeError(
         f"Incomplete GoalkeeperDrill run at {cmd_speed_mps:.1f} m/s: "
-        f"done={done}, shots={len(shots)}, clears={len(clears)}"
+        f"done={done}, starts={len(starts)}, shots={len(shots)}, clears={len(clears)}"
     )
 
   telemetry = parse_telemetry_csv(csv_path)
@@ -273,12 +297,12 @@ def run_drill_once(
 
   falls_total = sum(s.fall for s in shots) + sum(c.fall for c in clears)
   outside_total = sum(s.left_goal_area for s in shots) + sum(
-      1 for c in clears if c.contact > 0 and c.max_outside_m > 0.0
+      1 for c in clears if c.max_outside_m > 0.0
   )
   goals_conceded = sum(s.goal for s in shots)
-  saves = len(shots) - goals_conceded
+  saves = sum(s.contact > 0 and not s.goal for s in shots)
   shot_contacts = sum(s.contact for s in shots)
-  clears_1m = sum(c.cleared_1m for c in clears)
+  clears_1m = sum(c.contact > 0 and c.cleared_1m > 0 and c.max_outside_m == 0 for c in clears)
   mean_peak_lat = sum(s.peak_lat_mps for s in shots) / len(shots)
   max_peak_lat = max(s.peak_lat_mps for s in shots)
 
@@ -299,6 +323,7 @@ def run_drill_once(
       cmd_speed_mps=cmd_speed_mps,
       cmd_speed_mm_s=cmd_speed_mm_s,
       elapsed_s=elapsed_s,
+      starts=starts,
       shots=shots,
       clears=clears,
       telemetry=telemetry,

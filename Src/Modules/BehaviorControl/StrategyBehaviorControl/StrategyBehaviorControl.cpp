@@ -82,7 +82,8 @@ Agent* StrategyBehaviorControl::updateAgents()
     if(std::any_of(agents.begin(), agents.end(), [&](const Agent& agent) {return agent.number == number;}))
     continue;
     // Fail safe. We assume the teammate send a package which never reached us. Initialize with dummy data
-    if(theFrameInfo.getTimeSince(theGameState.ownTeam.timeWhenPlayerStatesStarted[i]) > 5000 || number == theGameState.playerNumber)
+    if(theFrameInfo.getTimeSince(theGameState.ownTeam.timeWhenPlayerStatesStarted[i]) > 5000 || number == theGameState.playerNumber ||
+       (theGameState.isReady() && theGameState.isKickOff() && theGameState.kickOffSetupFromTouchlines))
     {
       agents.emplace_back();
       Agent& agent = agents.back();
