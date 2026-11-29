@@ -22,7 +22,11 @@
 #include "Math/Pose3f.h"
 #include "Math/Approx.h"
 #include "Streaming/InStreams.h"
+#include "Tools/Motion/K1ParallelAnkle.h"
 #include <SimRobotCore3.h>
+#include <algorithm>
+#include <cstdlib>
+#include <cstdio>
 
 SimRobotCore3::SensorPort* SimulatedRobot3D::activeCameras[SimulatedRobot::robotsPerTeam * 2] = {nullptr};
 unsigned SimulatedRobot3D::activeCameraCount = 0;
@@ -272,10 +276,57 @@ void SimulatedRobot3D::setJointCalibration(const JointCalibration& jointCalibrat
   this->jointCalibration.offsets = jointCalibration.offsets;
 }
 
+namespace
+{
+  // booster_mjlab K1 parallel velocity uses fixed BuiltinPositionActuator effort limits.
+  constexpr float k1AnkleMotorEffort = 38.3f;
+
+  float k1TrainingEffort(int joint)
+  {
+    switch(joint)
+    {
+      case Joints::headYaw:
+      case Joints::headPitch: return 6.f;
+      case Joints::lShoulderPitch:
+      case Joints::lShoulderRoll:
+      case Joints::lElbowPitch:
+      case Joints::lElbowYaw:
+      case Joints::rShoulderPitch:
+      case Joints::rShoulderRoll:
+      case Joints::rElbowPitch:
+      case Joints::rElbowYaw: return 14.f;
+      case Joints::lHipYaw:
+      case Joints::rHipYaw: return 38.3f;
+      case Joints::lHipPitch:
+      case Joints::rHipPitch: return 68.f;
+      case Joints::lHipRoll:
+      case Joints::rHipRoll: return 76.f;
+      case Joints::lKneePitch:
+      case Joints::rKneePitch: return 112.f;
+      default: return -1.f; // The coupled controller handles ankles. K1 has no waist drive.
+    }
+  }
+
+  float ankleMotorTorque(float requested, float speed, bool trainingLimits)
+  {
+    constexpr float knee = 7.85f;
+    constexpr float freeSpeed = 17.59f;
+    const float limit = trainingLimits ? k1AnkleMotorEffort :
+                        k1AnkleMotorEffort * Rangef::ZeroOneRange().limit((freeSpeed - std::abs(speed)) / (freeSpeed - knee));
+    return std::clamp(requested, -limit, limit);
+  }
+}
+
 void SimulatedRobot3D::getAndSetJointData(const JointRequest& jointRequest, JointSensorData& jointSensorData, const MotorParameters& motorParameters) const
 {
   ASSERT(robot);
 
+  static const bool useTrainingLimits = std::getenv("BHUMAN_SIM_K1_STOCK_LIMITS") == nullptr;
+  static const bool forceParallelTorque = std::getenv("BHUMAN_SIM_K1_PARALLEL_TORQUE") != nullptr;
+  static const bool traceTorque = std::getenv("BHUMAN_SIM_K1_TRACE_TORQUE") != nullptr;
+  const auto& request = jointRequest.k1ParallelAnkles;
+  const bool parallelWalk = request.has_value() && !jointRequest.isTorqueControl;
+  const bool trainingLimits = useTrainingLimits && parallelWalk;
   jointSensorData.torque.fill(SensorData::off);
 
   for(int i = 0; i < Joints::numOfJoints; ++i)
@@ -298,10 +349,74 @@ void SimulatedRobot3D::getAndSetJointData(const JointRequest& jointRequest, Join
       const auto& param = motorParameters.controlParameters[jointRequest.jointStiffnessMapping][i];
       const float stiffness = Rangef::ZeroOneRange().limit(jointRequest.stiffnessData.stiffnesses[i] / 100.f);
       const bool overrideGains = stiffness > 0.f && jointRequest.hasGainOverride(i);
-      dynamic_cast<SimRobotCore3::ActuatorPort*>(jointActuators[i])->setMotorParameters(stiffness * (overrideGains ? jointRequest.kp[i] : param.p),
-                                                                                      stiffness * (overrideGains ? jointRequest.kd[i] : param.d), param.maxTorque);
+      auto* actuator = static_cast<SimRobotCore3::ActuatorPort*>(jointActuators[i]);
+      actuator->setMotorParameters(stiffness * (overrideGains ? jointRequest.kp[i] : param.p),
+                                   stiffness * (overrideGains ? jointRequest.kd[i] : param.d), param.maxTorque);
+      const float effort = k1TrainingEffort(i);
+      if(effort >= 0.f)
+      {
+        if(trainingLimits && stiffness > 0.f && targetAngle != JointAngles::off && targetAngle != JointAngles::ignore)
+        {
+          actuator->setTorqueFunction([effort, i, stockLimit = param.maxTorque](float torque)
+          {
+            const float applied = std::clamp(torque, -effort, effort);
+            if(traceTorque && std::abs(torque) > stockLimit)
+              std::fprintf(stderr, "K1_TRAIN_EFFORT,%d,%f,%f\n", i, torque, applied);
+            return applied;
+          });
+        }
+        else
+          actuator->setTorqueFunction({});
+      }
     }
   }
+  if(useTrainingLimits || forceParallelTorque)
+    for(const auto pitch : {Joints::lAnklePitch, Joints::rAnklePitch})
+    {
+      auto* pitchMotor = static_cast<SimRobotCore3::ActuatorPort*>(jointActuators[pitch]);
+      auto* rollMotor = static_cast<SimRobotCore3::ActuatorPort*>(jointActuators[pitch + 1]);
+      if(!pitchMotor || !rollMotor)
+        continue;
+
+      if(!parallelWalk ||
+         jointRequest.stiffnessData.stiffnesses[pitch] <= 0 || jointRequest.stiffnessData.stiffnesses[pitch + 1] <= 0)
+      {
+        pitchMotor->setTorqueFunction({});
+        rollMotor->setTorqueFunction({});
+        continue;
+      }
+
+      const int side = pitch == Joints::lAnklePitch ? 1 : -1;
+      const size_t slot = side > 0 ? 0 : 2;
+      const Vector2f target(request->q[slot], request->q[slot + 1]);
+      const Vector2f stiffness(Rangef::ZeroOneRange().limit(jointRequest.stiffnessData.stiffnesses[pitch] * 0.01f),
+                               Rangef::ZeroOneRange().limit(jointRequest.stiffnessData.stiffnesses[pitch + 1] * 0.01f));
+      const Vector2f kp = stiffness.cwiseProduct(Vector2f(request->kp[slot], request->kp[slot + 1]));
+      const Vector2f kd = stiffness.cwiseProduct(Vector2f(request->kd[slot], request->kd[slot + 1]));
+      const Vector2f offset(jointCalibration.offsets[pitch], jointCalibration.offsets[pitch + 1]);
+      const auto torque = [=](int axis) -> std::optional<float>
+      {
+        const Vector2f pos = Vector2f(pitchMotor->getMotorPosition(), rollMotor->getMotorPosition()) - offset;
+        const Vector2f vel(pitchMotor->getMotorVelocity(), rollMotor->getMotorVelocity());
+        const auto state = K1ParallelAnkle::serialToParallel(pos, vel, side);
+        if(!state)
+        {
+          if(traceTorque && axis == 0)
+            std::fprintf(stderr, "K1_AB_FALLBACK,%d\n", side);
+          return std::nullopt;
+        }
+        const Vector2f requested = kp.cwiseProduct(target - state->linkage.q) - kd.cwiseProduct(state->velocity);
+        const Vector2f limited(ankleMotorTorque(requested.x(), state->velocity.x(), trainingLimits),
+                               ankleMotorTorque(requested.y(), state->velocity.y(), trainingLimits));
+        const Vector2f projected = state->linkage.jacobian.transpose() * limited;
+        if(traceTorque && axis == 0)
+          std::fprintf(stderr, "K1_AB_TORQUE,%d,%f,%f,%f,%f,%f,%f\n", side, requested.x(), requested.y(),
+                       limited.x(), limited.y(), projected.x(), projected.y());
+        return projected[axis];
+      };
+      pitchMotor->setTorqueFunction([torque](float) { return torque(0); });
+      rollMotor->setTorqueFunction([torque](float) { return torque(1); });
+    }
   jointSensorData.temperatures.fill(0);
   jointSensorData.status.fill(JointSensorData::regular);
   jointSensorData.timestamp = Time::getCurrentSystemTime();
@@ -319,7 +434,9 @@ void SimulatedRobot3D::setJointRequest(const JointRequest& jointRequest, const M
       const float targetAngle = jointRequest.angles[i];
       if(targetAngle != JointAngles::off && targetAngle != JointAngles::ignore)   // if joint does exist
         reinterpret_cast<SimRobotCore3::ActuatorPort*>(jointActuators[i])->setValue(targetAngle + jointCalibration.offsets[i]);
-      dynamic_cast<SimRobotCore3::ActuatorPort*>(jointActuators[i])->setPuppetState(isPuppet);
+      auto* actuator = static_cast<SimRobotCore3::ActuatorPort*>(jointActuators[i]);
+      actuator->setTorqueFunction({});
+      actuator->setPuppetState(isPuppet);
       const auto& param = motorParameters.controlParameters[jointRequest.jointStiffnessMapping][i];
       const float stiffness = isPuppet ? 1.f : Rangef::ZeroOneRange().limit(jointRequest.stiffnessData.stiffnesses[i] / 100.f);
       const bool overrideGains = stiffness > 0.f && jointRequest.hasGainOverride(i);

@@ -1102,7 +1102,8 @@ void WalkPhase::calcJoints(const MotionRequest&, JointRequest& jointRequest, Pos
       getNextTargetRequest(nextTarget);
       firstPolicyFrame = false;
     }
-    const bool sendParallel = SystemCall::getMode() == SystemCall::physicalRobot && engine.theJointSensorData.k1ParallelState.has_value();
+    const bool sendParallel = SystemCall::getMode() == SystemCall::simulatedRobot ||
+                              (SystemCall::getMode() == SystemCall::physicalRobot && engine.theJointSensorData.k1ParallelState.has_value());
     engine.parallelWalk.writeRequest(engine.theJointAngles, engine.theJointLimits, wasKicking,
                                      engine.walkNeuronalNetworkParameters.emaHistoryWeight, jointRequest, sendParallel);
     lastTarget.angles = jointRequest.angles; // serial, applied leg targets for the next kick observation
