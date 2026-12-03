@@ -103,7 +103,9 @@ void SkillBehaviorControl::update(ActivationGraph&)
   endFrame();
 
   const bool allowBallReaction = !theBehaviorStateInformation.remoteControlActive && !theSkillRequest.keepInOwnGoalArea;
-  theMotionRequest.shouldInterceptBall = theInterceptBallInformation.intercept && allowBallReaction;
+  theMotionRequest.shouldInterceptBall = theInterceptBallInformation.intercept &&
+                                        !theBehaviorStateInformation.remoteControlActive &&
+                                        (!theSkillRequest.keepInOwnGoalArea || theFieldBall.isRollingTowardsOwnGoal);
   theMotionRequest.shouldWalkOutOfBallLine = theInterceptBallInformation.walkOutOfBallPath && allowBallReaction;
 
   theLibCheck.performCheck();

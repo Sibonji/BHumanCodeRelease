@@ -16,6 +16,7 @@
 #include "Representations/MotionControl/InterceptBallGenerator.h"
 #include "Representations/MotionControl/OdometryData.h"
 #include "Representations/MotionControl/WalkGenerator.h"
+#include "Representations/MotionControl/WalkingEngineOutput.h"
 #include "Representations/MotionControl/WalkStepData.h"
 #include "Representations/Modeling/RobotPose.h"
 
@@ -27,6 +28,7 @@ MODULE(InterceptBallProvider,
   REQUIRES(RobotDimensions),
   REQUIRES(RobotPose),
   REQUIRES(WalkGenerator),
+  REQUIRES(WalkingEngineOutput),
   REQUIRES(WalkStepData),
   PROVIDES(InterceptBallGenerator),
 

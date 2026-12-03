@@ -41,17 +41,17 @@ void FieldBallProvider::update(FieldBall& fieldBall)
   fieldBall.teamBallNewerThanOwnBall = theTeamBallModel.newerThanOwnBall;
 
   checkIfBallIsRollingTowardsAGoal(fieldBall.isRollingTowardsOpponentGoal, fieldBall.isRollingTowardsOwnGoal,
-                                   fieldBall.positionOnField, theBallModel.estimate.velocity);
+                                   fieldBall.positionOnField, theBallModel.estimate.velocity, fieldBall.endPositionOnField);
   checkIfBallIsInsideOwnPenaltyArea(fieldBall);
   checkBallPositionIsConsistentWithGameState(fieldBall, theGameState);
 }
 
 void FieldBallProvider::checkIfBallIsRollingTowardsAGoal(bool& isRollingTowardsOpponentGoal, bool& isRollingTowardsOwnGoal,
-                                                         const Vector2f& positionOnField, const Vector2f& velocity)
+                                                         const Vector2f& positionOnField, const Vector2f& velocity, const Vector2f& endPositionOnField)
 {
   isRollingTowardsOpponentGoal = false;
   isRollingTowardsOwnGoal = false;
-  if(theBallModel.estimate.velocity.norm() == 0.f || !(theIndirectKick.lastStriker == 0 && theIndirectKick.allowDirectKick))
+  if(velocity.isZero())
     return;
   const Vector2f bPosField = positionOnField;
   const Vector2f bVelField = velocity.rotated(theRobotPose.rotation);
@@ -61,8 +61,9 @@ void FieldBallProvider::checkIfBallIsRollingTowardsAGoal(bool& isRollingTowardsO
   const Vector2f rightOwnPost(theFieldDimensions.xPosOwnGoalLine, theFieldDimensions.yPosRightGoal - ownGoalpostYOffset);
 
   // Check, if ball is rolling TOWARDS (this is why we multiply the velocity) the expanded opponent goal:
-  isRollingTowardsOpponentGoal = Geometry::checkIntersectionOfLines(bPosField, bPosField + bVelField * 1000.f, leftOppPost, rightOppPost);
-  isRollingTowardsOwnGoal      = Geometry::checkIntersectionOfLines(bPosField, bPosField + bVelField * 1000.f, leftOwnPost, rightOwnPost);
+  isRollingTowardsOpponentGoal = theIndirectKick.lastStriker == 0 && theIndirectKick.allowDirectKick &&
+                                 Geometry::checkIntersectionOfLines(bPosField, bPosField + bVelField * 1000.f, leftOppPost, rightOppPost);
+  isRollingTowardsOwnGoal = Geometry::checkIntersectionOfLines(bPosField, endPositionOnField, leftOwnPost, rightOwnPost);
 }
 
 void FieldBallProvider::checkIfBallIsInsideOwnPenaltyArea(FieldBall& fieldBall)

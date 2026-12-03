@@ -53,7 +53,7 @@ class FieldBallProvider : public FieldBallProviderBase
    * @param velocity Ball velocity (relative)
    */
   void checkIfBallIsRollingTowardsAGoal(bool& isRollingTowardsOpponentGoal, bool& isRollingTowardsOwnGoal,
-                                        const Vector2f& positionOnField, const Vector2f& velocity);
+                                        const Vector2f& positionOnField, const Vector2f& velocity, const Vector2f& endPositionOnField);
 
   /** Checks, if ball position is inside own penalty area
    * @param fieldBall The additional ball information for the behavior

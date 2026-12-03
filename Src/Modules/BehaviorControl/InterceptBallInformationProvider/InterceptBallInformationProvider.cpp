@@ -25,6 +25,14 @@ void InterceptBallInformationProvider::update(InterceptBallInformation& theInter
     return;
   }
 
+  // A shot that reaches our goal overrides interception windows and yielding to teammates.
+  if(!theBallModel.estimate.velocity.isZero() && theFieldBall.isRollingTowardsOwnGoal)
+  {
+    theInterceptBallInformation.intercept = true;
+    theInterceptBallInformation.walkOutOfBallPath = false;
+    return;
+  }
+
   // Check if ball is rolling towards a pass target that is not us
   for(const Teammate& teammate : theTeamData.teammates)
   {
@@ -77,10 +85,6 @@ void InterceptBallInformationProvider::update(InterceptBallInformation& theInter
   const float ballDistance = theFieldBall.recentBallPositionRelative().squaredNorm();
   theInterceptBallInformation.walkOutOfBallPath &= std::abs(Angle::normalize(ballToUsAngle - ballRollAngle)) < goalBallAngleDiff + (lastWalkOutOfPath ? goalBallAngleHysteresis : 0_deg);
   theInterceptBallInformation.intercept &= (lastIntercept || ballDistance > sqr(minBallDistanceForWalkOut)) && !theInterceptBallInformation.walkOutOfBallPath;
-
-  // Easy case, obviously we want to keep intercepting
-  if(theInterceptBallInformation.intercept && theFieldBall.isRollingTowardsOwnGoal)
-    return;
 
   const Angle globalBallRollAngle = theBallModel.estimate.velocity.angle() + theRobotPose.rotation;
   // A pass is planned that is NOT towards us -> walk out of ball path

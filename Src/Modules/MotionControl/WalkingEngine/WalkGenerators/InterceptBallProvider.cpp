@@ -43,6 +43,35 @@ void InterceptBallProvider::update(InterceptBallGenerator& theInterceptBallGener
 
   theInterceptBallGenerator.createPhase = [this](const MotionRequest& motionRequest, const MotionPhase& lastPhase)
   {
+    if(theWalkGenerator.createPhaseAtVelocity && motionRequest.ballEstimate.velocity.squaredNorm() > 1.f)
+    {
+      const Pose2f cognitionToMotion = theOdometryDataPreview.inverse() * motionRequest.odometryData;
+      const Vector2f start = cognitionToMotion * motionRequest.ballEstimate.position;
+      const Vector2f velocity = motionRequest.ballEstimate.velocity.rotated(cognitionToMotion.rotation);
+      const Vector2f direction = velocity.normalized();
+      const Vector2f end = BallPhysics::getEndPosition(start, velocity, theBallSpecification);
+      const float rollDistance = (end - start).norm();
+      const auto footOffset = [&](float y) -> Vector2f
+      {
+        const Vector2f foot(bestHitPoint, y);
+        const float distance = std::clamp((foot - start).dot(direction), 0.f, rollDistance);
+        return start + direction * distance - foot;
+      };
+      const Vector2f leftOffset = footOffset(theWalkStepData.yHipOffset);
+      const Vector2f rightOffset = footOffset(-theWalkStepData.yHipOffset);
+      const Vector2f& offset = leftOffset.squaredNorm() <= rightOffset.squaredNorm() ? leftOffset : rightOffset;
+
+      // Stand as soon as one foot is in the lane. Centering the body leaves a gap.
+      if(offset.squaredNorm() <= sqr(40.f))
+        return theWalkGenerator.createPhaseAtVelocity(Pose2f(), lastPhase, false);
+
+      // Preserve direction and fill the available velocity range on the dominant axis.
+      const auto& walk = theWalkingEngineOutput;
+      const float maxX = offset.x() >= 0.f ? walk.maxSpeed.translation.x() : walk.maxSpeedBackwards;
+      const float scale = std::max(std::abs(offset.x()) / std::max(1.f, maxX),
+                                   std::abs(offset.y()) / std::max(1.f, walk.maxSpeed.translation.y()));
+      return theWalkGenerator.createPhaseAtVelocity(Pose2f(0_deg, offset / scale), lastPhase, false);
+    }
     return theWalkGenerator.createPhase(intercept(motionRequest, &lastPhase, theWalkGenerator.isNextLeftPhase(lastPhase, motionRequest.ballEstimate.position), std::vector<Vector2f>(), std::optional<Vector2f>()), lastPhase, 0.f);
   };
 }

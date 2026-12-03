@@ -239,7 +239,9 @@ option((SkillBehaviorControl) PassToTeammate,
   const auto scaleKickStrength = [&](float& kickLength)
   {
     const float upperKickLength = std::max(forcedMinimalPassKickLength, 3.f * kickLength);
-    const Angle interceptError = Angle::normalize((teammate->pose.translation - theFieldBall.positionRelative).angle() - (lastTargetEvaluation.bestShiftedTargetOnField - theFieldBall.positionRelative).angle());
+    const Vector2f& ball = theFieldBall.positionOnField;
+    const Angle interceptError = Angle::normalize((teammate->pose.translation - ball).angle() -
+                                                  (lastTargetEvaluation.bestShiftedTargetOnField - ball).angle());
     return mapToRange(std::abs(interceptError / 15_deg), 0.f, 1.f, upperKickLength, kickLength);
   };
 
